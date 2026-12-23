@@ -1,0 +1,17 @@
+.git
+.venv
+venv
+env
+node_modules
+frontend/node_modules
+frontend/dist
+backend
+docs
+data
+scratch_*
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.mjs
+*.py
