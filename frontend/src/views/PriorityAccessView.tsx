@@ -25,8 +25,13 @@ import {
   RefreshCw
 } from 'lucide-react';
 
+import AppShellHeader from '../components/AppShellHeader';
+
 interface PriorityAccessViewProps {
   onBack: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
   onBookRide?: () => void;
 }
 
@@ -57,7 +62,7 @@ const CATEGORIES = [
   }
 ];
 
-export default function PriorityAccessView({ onBack, onBookRide }: PriorityAccessViewProps) {
+export default function PriorityAccessView({ onBack, onHome, onExit, onOpenMenu, onBookRide }: PriorityAccessViewProps) {
   const { mode, toggleTheme } = useTheme();
   const { currentUser } = useAuth();
 
@@ -71,6 +76,38 @@ export default function PriorityAccessView({ onBack, onBookRide }: PriorityAcces
   const [fileError, setFileError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
+  const [showDiscardModal, setShowDiscardModal] = useState<boolean>(false);
+
+  const hasUnsavedChanges = Boolean(reasonDescription.trim().length > 0 || regNumber.trim().length > 0 || selectedFile);
+
+  const exitNow = () => {
+    if (onExit) onExit();
+    else if (onHome) onHome();
+    else onBack();
+  };
+
+  const handleSmartExit = () => {
+    if (hasUnsavedChanges) {
+      setShowDiscardModal(true);
+      return;
+    }
+    exitNow();
+  };
+
+  // Keyboard Escape Handler
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showDiscardModal) {
+          setShowDiscardModal(false);
+        } else {
+          handleSmartExit();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showDiscardModal, hasUnsavedChanges]);
 
   const fetchStatus = async () => {
     try {
@@ -144,42 +181,33 @@ export default function PriorityAccessView({ onBack, onBookRide }: PriorityAcces
 
   return (
     <div className="min-h-screen bg-white dark:bg-[#000000] text-black dark:text-white font-sans transition-colors duration-200">
-      {/* ---------------- TOP HEADER ---------------- */}
-      <header className="sticky top-0 z-40 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-[#E2E2E2] dark:border-[#222222] px-4 sm:px-8 py-3.5 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={onBack}
-            className="w-10 h-10 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
-            aria-label="Back"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">Priority Access Pass</h1>
-              {existingStatus?.status === 'APPROVED' ? (
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#05A357]/15 text-[#05A357] border border-[#05A357]/30 flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" />
-                  Pass Active
-                </span>
-              ) : existingStatus?.status === 'PENDING' ? (
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
-                  <Clock className="w-3 h-3" />
-                  Review Pending
-                </span>
-              ) : (
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-black/5 dark:bg-white/10 text-[#5E5E5E] dark:text-[#A6A6A6]">
-                  Standard Rider
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-[#5E5E5E] dark:text-[#A6A6A6]">
-              Dedicated accessibility &amp; medical mobility fast-track
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
+      {/* Top Persistent AppShell Header */}
+      <AppShellHeader
+        title="Priority Access Pass"
+        featureName="Priority Access"
+        subtitle="Dedicated accessibility & medical mobility fast-track"
+        onBack={handleSmartExit}
+        onHome={handleSmartExit}
+        onExit={handleSmartExit}
+        onOpenMenu={onOpenMenu}
+        badge={
+          existingStatus?.status === 'APPROVED' ? (
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#05A357]/15 text-[#05A357] border border-[#05A357]/30 flex items-center gap-1">
+              <CheckCircle2 className="w-3 h-3" />
+              Pass Active
+            </span>
+          ) : existingStatus?.status === 'PENDING' ? (
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
+              <Clock className="w-3 h-3" />
+              Review Pending
+            </span>
+          ) : (
+            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-black/5 dark:bg-white/10 text-[#5E5E5E] dark:text-[#A6A6A6]">
+              Standard Rider
+            </span>
+          )
+        }
+        rightAction={
           <button
             onClick={fetchStatus}
             className="w-9 h-9 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
@@ -187,15 +215,8 @@ export default function PriorityAccessView({ onBack, onBookRide }: PriorityAcces
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
-          <button
-            onClick={toggleTheme}
-            className="w-9 h-9 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
-            aria-label="Toggle Theme"
-          >
-            {mode === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-        </div>
-      </header>
+        }
+      />
 
       {/* Success Notification Banner */}
       <AnimatePresence>
@@ -478,6 +499,52 @@ export default function PriorityAccessView({ onBack, onBookRide }: PriorityAcces
           </form>
         </div>
       </div>
+
+      {/* ------------------------------------------------------------- */}
+      {/* SMART EXIT MODAL: Discard Unsaved Form Changes */}
+      {/* ------------------------------------------------------------- */}
+      {showDiscardModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
+          <div
+            id="discard-changes-modal"
+            className="w-full max-w-sm bg-white dark:bg-[#181f30] text-black dark:text-white rounded-3xl p-6 border border-gray-200 dark:border-gray-700 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-base text-black dark:text-white">Discard changes?</h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  You have unsaved form details that will be lost.
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button
+                id="keep-editing-button"
+                onClick={() => setShowDiscardModal(false)}
+                className="flex-1 py-2.5 rounded-xl bg-gray-200 dark:bg-gray-800 hover:bg-gray-300 dark:hover:bg-gray-700 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white text-black dark:text-white"
+              >
+                Keep editing
+              </button>
+              <button
+                id="confirm-discard-button"
+                onClick={() => {
+                  setShowDiscardModal(false);
+                  setReasonDescription('');
+                  setRegNumber('');
+                  setSelectedFile(null);
+                  exitNow();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition shadow-lg focus:outline-none focus:ring-2 focus:ring-red-400"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

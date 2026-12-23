@@ -20,14 +20,20 @@ import {
   ChevronRight,
   Info,
   Radio,
+  X,
 } from 'lucide-react';
+import AppShellHeader from '../components/AppShellHeader';
 
 interface LiveShuttlesViewProps {
   onBack: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
   onOpenMap?: (stopId?: number) => void;
 }
 
-export default function LiveShuttlesView({ onBack, onOpenMap }: LiveShuttlesViewProps) {
+export default function LiveShuttlesView({ onBack, onHome, onExit, onOpenMenu, onOpenMap }: LiveShuttlesViewProps) {
+
   const { mode, toggleTheme } = useTheme();
 
   const [stops, setStops] = useState<any[]>([]);
@@ -167,48 +173,54 @@ export default function LiveShuttlesView({ onBack, onOpenMap }: LiveShuttlesView
 
   const selectedStop = stops.find((s) => s.id === selectedStopId);
 
+  // Keyboard Escape Handler
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (selectedShuttleId) {
+          setSelectedShuttleId(null);
+          setShuttleProgress(null);
+        } else if (onExit) {
+          onExit();
+        } else if (onHome) {
+          onHome();
+        } else {
+          onBack();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedShuttleId, onExit, onHome, onBack]);
+
   return (
     <div className="min-h-screen bg-white dark:bg-black text-black dark:text-white font-sans transition-colors duration-150 flex flex-col">
-      {/* Top Header */}
-      <header className="sticky top-0 z-40 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-[#E2E2E2] dark:border-[#333333] px-4 sm:px-8 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={onBack}
-            className="w-10 h-10 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
-            aria-label="Back"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-extrabold text-lg sm:text-xl tracking-tight">Live Shuttles & Arrivals</h1>
-              <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-[#05A357]/15 text-[#05A357] flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#05A357] animate-pulse" />
-                Live Telematics
-              </span>
-            </div>
-            <p className="text-xs text-[#5E5E5E] dark:text-[#A6A6A6] -mt-0.5 hidden sm:block">
-              Real-time student transit arrivals & crowd monitor
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
+      {/* Top Persistent AppShell Header */}
+      <AppShellHeader
+        title="Live Shuttles & Arrivals"
+        featureName="Live Shuttles and Arrivals"
+        subtitle="Real-time student transit arrivals & crowd monitor"
+        onBack={onBack}
+        onHome={onHome}
+        onExit={onExit}
+        onOpenMenu={onOpenMenu}
+        badge={
+          <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-[#05A357]/15 text-[#05A357] flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#05A357] animate-pulse" />
+            Live Telematics
+          </span>
+        }
+        rightAction={
           <button
             onClick={() => fetchArrivals(selectedStopId)}
-            className="w-10 h-10 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
+            className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-gray-800 flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-gray-700 transition-colors focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
             title="Refresh Arrivals"
           >
             <RefreshCw className={`w-4 h-4 ${loadingArrivals ? 'animate-spin text-blue-500' : ''}`} />
           </button>
-          <button
-            onClick={toggleTheme}
-            className="w-10 h-10 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
-          >
-            {mode === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-          </button>
-        </div>
-      </header>
+        }
+      />
+
 
       {/* Notification Toast Alert */}
       <AnimatePresence>
@@ -451,13 +463,16 @@ export default function LiveShuttlesView({ onBack, onOpenMap }: LiveShuttlesView
                     </p>
                   </div>
                   <button
+                    id="modal-exit-button"
                     onClick={() => {
                       setSelectedShuttleId(null);
                       setShuttleProgress(null);
                     }}
-                    className="w-8 h-8 rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] flex items-center justify-center text-black dark:text-white"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] hover:bg-[#EAEAEA] dark:hover:bg-gray-700 flex items-center justify-center text-black dark:text-white border border-[#E2E2E2] dark:border-gray-700 shadow-sm active:scale-95 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
+                    aria-label="Exit shuttle progress"
+                    title="Exit shuttle progress"
                   >
-                    ✕
+                    <X className="w-5 h-5 stroke-[2.5]" />
                   </button>
                 </div>
 

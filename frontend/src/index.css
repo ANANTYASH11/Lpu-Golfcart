@@ -156,3 +156,23 @@ html.dark {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* MapLibre Controls Clearance - Keep zoom, compass, and controls clear of header and Exit button */
+.maplibregl-ctrl-top-right,
+.mapboxgl-ctrl-top-right {
+  top: 76px !important;
+  margin-top: 0 !important;
+  right: 16px !important;
+  z-index: 10 !important;
+}
+
+/* Ensure Exit buttons and navigation have visible focus rings */
+#app-exit-button:focus-visible,
+#app-back-button:focus-visible,
+#sheet-exit-button:focus-visible,
+#modal-exit-button:focus-visible,
+#card-exit-button:focus-visible {
+  outline: 2px solid currentColor !important;
+  outline-offset: 2px !important;
+}
+

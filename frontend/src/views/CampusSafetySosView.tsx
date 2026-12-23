@@ -20,9 +20,13 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import AppShellHeader from '../components/AppShellHeader';
 
 interface CampusSafetySosViewProps {
   onBack: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
 }
 
 interface HelplineInfo {
@@ -55,7 +59,7 @@ interface IncidentReport {
   created_at: string;
 }
 
-export const CampusSafetySosView: React.FC<CampusSafetySosViewProps> = ({ onBack }) => {
+export const CampusSafetySosView: React.FC<CampusSafetySosViewProps> = ({ onBack, onHome, onExit, onOpenMenu }) => {
   const { user } = useAuth();
 
   // Helpline contacts
@@ -81,6 +85,10 @@ export const CampusSafetySosView: React.FC<CampusSafetySosViewProps> = ({ onBack
   const [resolveNotes, setResolveNotes] = useState<string>('');
   const [showResolveModal, setShowResolveModal] = useState<boolean>(false);
 
+  // Smart Exit Dialog State
+  const [showSosExitModal, setShowSosExitModal] = useState<boolean>(false);
+  const [showDiscardReportModal, setShowDiscardReportModal] = useState<boolean>(false);
+
   // Share trip link
   const [shareCopied, setShareCopied] = useState<boolean>(false);
 
@@ -101,6 +109,53 @@ export const CampusSafetySosView: React.FC<CampusSafetySosViewProps> = ({ onBack
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 4000);
   };
+
+  const exitNow = () => {
+    if (onExit) onExit();
+    else if (onHome) onHome();
+    else onBack();
+  };
+
+  // Smart Exit Guard:
+  // - SOS active: do NOT cancel it! Show modal: "Keep alert running" or "I am safe, end alert".
+  // - Incident report unsaved: ask "Discard changes?"
+  // - Otherwise: immediate exit.
+  const handleSmartExit = () => {
+    if (activeBeacon) {
+      setShowSosExitModal(true);
+      return;
+    }
+    if (showReportModal && reportDescription.trim().length > 0) {
+      setShowDiscardReportModal(true);
+      return;
+    }
+    exitNow();
+  };
+
+  // Keyboard Escape Handler
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showSosExitModal) {
+          setShowSosExitModal(false);
+        } else if (showDiscardReportModal) {
+          setShowDiscardReportModal(false);
+        } else if (showReportModal) {
+          if (reportDescription.trim().length > 0) {
+            setShowDiscardReportModal(true);
+          } else {
+            setShowReportModal(false);
+          }
+        } else if (showResolveModal) {
+          setShowResolveModal(false);
+        } else {
+          handleSmartExit();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showSosExitModal, showDiscardReportModal, showReportModal, reportDescription, showResolveModal, activeBeacon]);
 
   // 1. Fetch helpline and active beacons on mount
   useEffect(() => {
@@ -278,31 +333,22 @@ export const CampusSafetySosView: React.FC<CampusSafetySosViewProps> = ({ onBack
         </div>
       )}
 
-      {/* Top Navigation Bar */}
-      <header className="border-b border-gray-800/80 bg-[#0d121d]/90 backdrop-blur-lg sticky top-0 z-40 px-4 py-3 flex items-center justify-between shadow-md">
-        <div className="flex items-center space-x-3">
-          <button
-            onClick={onBack}
-            className="p-2 rounded-xl bg-gray-800/70 hover:bg-gray-700/80 text-gray-300 hover:text-white transition-all flex items-center justify-center border border-gray-700/50"
-            title="Back to UniCart"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="flex items-center space-x-2">
-              <ShieldAlert className="w-5 h-5 text-red-500" />
-              <h1 className="text-lg font-bold tracking-tight text-white">Campus Safety & SOS</h1>
-            </div>
-            <p className="text-xs text-gray-400">Lovely Professional University Central Security Network</p>
+      {/* Top Persistent AppShell Header */}
+      <AppShellHeader
+        title="Campus Safety & SOS"
+        featureName="Campus Safety and SOS"
+        subtitle="Lovely Professional University Central Security Network"
+        onBack={handleSmartExit}
+        onHome={handleSmartExit}
+        onExit={handleSmartExit}
+        onOpenMenu={onOpenMenu}
+        badge={
+          <div className="flex items-center space-x-1.5 bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 rounded-full">
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+            <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider">Test Mode Active</span>
           </div>
-        </div>
-
-        {/* Test Mode Badge & Toggle */}
-        <div className="flex items-center space-x-2 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-full">
-          <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
-          <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">Test Mode Active</span>
-        </div>
-      </header>
+        }
+      />
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6 space-y-6">
@@ -318,7 +364,7 @@ export const CampusSafetySosView: React.FC<CampusSafetySosViewProps> = ({ onBack
         {/* ACTIVE SOS HUD vs STANDBY SOS TRIGGER */}
         {activeBeacon ? (
           /* Active SOS Alert Card */
-          <div className="bg-gradient-to-b from-red-950/70 to-red-900/30 border-2 border-red-500/80 rounded-3xl p-6 shadow-2xl relative overflow-hidden backdrop-blur-xl">
+          <div id="active-sos-card" className="bg-gradient-to-b from-red-950/70 to-red-900/30 border-2 border-red-500/80 rounded-3xl p-6 shadow-2xl relative overflow-hidden backdrop-blur-xl">
             {/* Blinking Emergency Header */}
             <div className="flex items-center justify-between pb-4 border-b border-red-800/40">
               <div className="flex items-center space-x-3">
@@ -723,8 +769,20 @@ export const CampusSafetySosView: React.FC<CampusSafetySosViewProps> = ({ onBack
                 <AlertTriangle className="w-5 h-5 text-amber-400" />
                 <h3 className="text-base font-bold text-white">Report Safety Concern</h3>
               </div>
-              <button onClick={() => setShowReportModal(false)} className="text-gray-400 hover:text-white">
-                <X className="w-5 h-5" />
+              <button
+                id="incident-exit-button"
+                data-testid="close-incident-modal-button"
+                onClick={() => {
+                  if (reportDescription.trim().length > 0) {
+                    setShowDiscardReportModal(true);
+                  } else {
+                    setShowReportModal(false);
+                  }
+                }}
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-gray-800/80 hover:bg-gray-700 text-gray-300 hover:text-white flex items-center justify-center transition-all focus:outline-none focus:ring-2 focus:ring-white shrink-0"
+                aria-label="Close Incident Report"
+              >
+                <X className="w-5 h-5 stroke-[2.5]" />
               </button>
             </div>
 
@@ -789,7 +847,13 @@ export const CampusSafetySosView: React.FC<CampusSafetySosViewProps> = ({ onBack
                 <div className="flex items-center space-x-3 pt-2">
                   <button
                     type="button"
-                    onClick={() => setShowReportModal(false)}
+                    onClick={() => {
+                      if (reportDescription.trim().length > 0) {
+                        setShowDiscardReportModal(true);
+                      } else {
+                        setShowReportModal(false);
+                      }
+                    }}
                     className="flex-1 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-xs font-semibold text-gray-300"
                   >
                     Cancel
@@ -804,6 +868,103 @@ export const CampusSafetySosView: React.FC<CampusSafetySosViewProps> = ({ onBack
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* SMART EXIT MODAL: Active SOS Emergency Alert */}
+      {/* ------------------------------------------------------------- */}
+      {showSosExitModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
+          <div
+            id="sos-active-modal"
+            className="w-full max-w-sm bg-white dark:bg-[#181f30] text-black dark:text-white rounded-3xl p-6 border border-gray-200 dark:border-gray-700 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-600/15 border border-red-600/30 text-red-600 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-base text-black dark:text-white">Emergency Alert is Active</h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Campus security and health center are responding. Exiting this screen will NOT cancel your alert.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col gap-2 pt-2">
+              <button
+                id="keep-alert-running-button"
+                onClick={() => {
+                  setShowSosExitModal(false);
+                  exitNow();
+                }}
+                className="w-full py-2.5 rounded-xl bg-gray-200 dark:bg-gray-800 hover:bg-gray-300 dark:hover:bg-gray-700 text-xs font-bold transition text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white"
+              >
+                Keep alert running
+              </button>
+              <button
+                id="end-sos-alert-button"
+                onClick={async () => {
+                  setShowSosExitModal(false);
+                  if (activeBeacon) {
+                    try {
+                      await api.resolveSos(activeBeacon.id, 'Student confirmed safe on exit');
+                    } catch {}
+                    setActiveBeacon(null);
+                  }
+                  exitNow();
+                }}
+                className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition shadow-lg focus:outline-none focus:ring-2 focus:ring-red-400"
+              >
+                I am safe, end alert
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* SMART EXIT MODAL: Discard Unsaved Form Changes */}
+      {/* ------------------------------------------------------------- */}
+      {showDiscardReportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
+          <div
+            id="discard-changes-modal"
+            className="w-full max-w-sm bg-white dark:bg-[#181f30] text-black dark:text-white rounded-3xl p-6 border border-gray-200 dark:border-gray-700 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-base text-black dark:text-white">Discard changes?</h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  You have unsaved report details that will be lost.
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button
+                id="keep-editing-button"
+                onClick={() => setShowDiscardReportModal(false)}
+                className="flex-1 py-2.5 rounded-xl bg-gray-200 dark:bg-gray-800 hover:bg-gray-300 dark:hover:bg-gray-700 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white text-black dark:text-white"
+              >
+                Keep editing
+              </button>
+              <button
+                id="confirm-discard-button"
+                onClick={() => {
+                  setShowDiscardReportModal(false);
+                  setShowReportModal(false);
+                  setReportDescription('');
+                  exitNow();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition shadow-lg focus:outline-none focus:ring-2 focus:ring-red-400"
+              >
+                Discard
+              </button>
+            </div>
           </div>
         </div>
       )}

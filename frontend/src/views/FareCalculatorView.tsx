@@ -15,11 +15,16 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import AppShellHeader from '../components/AppShellHeader';
 
 interface FareCalculatorViewProps {
   onBack: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
   onBookRide: (pickupId?: number, dropId?: number) => void;
 }
+
 
 interface StopItem {
   id: number;
@@ -60,7 +65,7 @@ interface FareRules {
   is_currently_peak: boolean;
 }
 
-export const FareCalculatorView: React.FC<FareCalculatorViewProps> = ({ onBack, onBookRide }) => {
+export const FareCalculatorView: React.FC<FareCalculatorViewProps> = ({ onBack, onHome, onExit, onOpenMenu, onBookRide }) => {
   const { user } = useAuth();
 
   const [stops, setStops] = useState<StopItem[]>([]);
@@ -132,35 +137,27 @@ export const FareCalculatorView: React.FC<FareCalculatorViewProps> = ({ onBack, 
 
   return (
     <div className="min-h-screen bg-[#07090e] text-white flex flex-col font-sans selection:bg-emerald-500/30">
-      {/* Top Header */}
-      <header className="border-b border-gray-800/80 bg-[#0d121d]/90 backdrop-blur-lg sticky top-0 z-40 px-4 py-3 flex items-center justify-between shadow-md">
-        <div className="flex items-center space-x-3">
-          <button
-            onClick={onBack}
-            className="p-2 rounded-xl bg-gray-800/70 hover:bg-gray-700/80 text-gray-300 hover:text-white transition-all flex items-center justify-center border border-gray-700/50"
-            title="Back to UniCart"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="flex items-center space-x-2">
-              <Calculator className="w-5 h-5 text-emerald-400" />
-              <h1 className="text-lg font-bold tracking-tight text-white">Campus Fare Calculator</h1>
-            </div>
-            <p className="text-xs text-gray-400">Official Lovely Professional University Transit Tariffs</p>
-          </div>
-        </div>
+      {/* Top Persistent AppShell Header */}
+      <AppShellHeader
+        title="Campus Fare Calculator"
+        featureName="Fare Calculator"
+        subtitle="Official Lovely Professional University Transit Tariffs"
+        onBack={onBack}
+        onHome={onHome}
+        onExit={onExit}
+        onOpenMenu={onOpenMenu}
+        badge={
+          <span className={`flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full border text-xs font-semibold ${
+            fareRules?.is_currently_peak
+              ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+          }`}>
+            <span className={`w-2 h-2 rounded-full ${fareRules?.is_currently_peak ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'}`}></span>
+            <span>{fareRules?.is_currently_peak ? 'Peak Rush Window (+25%)' : 'Standard Tariff'}</span>
+          </span>
+        }
+      />
 
-        {/* Peak Rush Status Indicator */}
-        <div className={`flex items-center space-x-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${
-          fareRules?.is_currently_peak
-            ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
-            : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-        }`}>
-          <span className={`w-2 h-2 rounded-full ${fareRules?.is_currently_peak ? 'bg-amber-400 animate-ping' : 'bg-emerald-400'}`}></span>
-          <span>{fareRules?.is_currently_peak ? 'Peak Rush Window (+25%)' : 'Standard Campus Tariff'}</span>
-        </div>
-      </header>
 
       {/* Main Content Container */}
       <main className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6 space-y-6">

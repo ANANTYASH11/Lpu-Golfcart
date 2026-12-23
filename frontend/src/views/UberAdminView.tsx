@@ -16,16 +16,33 @@ import {
   BatteryCharging,
 } from 'lucide-react';
 
+import AppShellHeader from '../components/AppShellHeader';
+
 interface UberAdminViewProps {
   onBack: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
 }
 
-export default function UberAdminView({ onBack }: UberAdminViewProps) {
+export default function UberAdminView({ onBack, onHome, onExit, onOpenMenu }: UberAdminViewProps) {
   const { mode, tokens, toggleTheme } = useTheme();
   const [fleetStatus, setFleetStatus] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [broadcastMessage, setBroadcastMessage] = useState('');
   const [broadcastSent, setBroadcastSent] = useState(false);
+
+  // Escape key to exit
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (onExit) onExit();
+        else if (onBack) onBack();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onExit, onBack]);
 
   useEffect(() => {
     // Initial simulated fleet data
@@ -52,38 +69,21 @@ export default function UberAdminView({ onBack }: UberAdminViewProps) {
 
   return (
     <div className="min-h-screen bg-white dark:bg-black text-black dark:text-white flex flex-col font-sans transition-colors duration-200">
-      {/* Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-black border-b border-[#E2E2E2] dark:border-[#333333]">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={onBack}
-              aria-label="Back"
-              className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[#F3F3F3] dark:hover:bg-[#1C1C1C] text-black dark:text-white transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-black dark:text-white">
-                Dispatch Admin
-              </h1>
-              <p className="text-xs text-[#5E5E5E] dark:text-[#A6A6A6]">
-                Fleet Control &middot; Lovely Professional University
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-              className="w-10 h-10 rounded-full flex items-center justify-center bg-[#F3F3F3] dark:bg-[#1C1C1C] text-black dark:text-white"
-            >
-              {mode === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-            </button>
-          </div>
-        </div>
-      </header>
+      {/* Top Persistent AppShell Header */}
+      <AppShellHeader
+        title="Dispatch Admin"
+        subtitle="Fleet Control & Command · Lovely Professional University"
+        onBack={onBack}
+        onHome={onHome}
+        onExit={onExit || onHome || onBack}
+        featureName="Dispatch Admin"
+        onOpenMenu={onOpenMenu}
+        badge={
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-500 border border-blue-500/30">
+            Control Center
+          </span>
+        }
+      />
 
       {/* Main Content */}
       <main className="max-w-4xl mx-auto w-full px-4 sm:px-6 py-6 flex-1 space-y-6">

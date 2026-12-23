@@ -8,6 +8,8 @@ import { api } from '../api/client';
 import { sseClient } from '../api/sse';
 import {
   ArrowLeft,
+  Home,
+  Menu,
   MapPin,
   Search,
   Navigation,
@@ -36,6 +38,10 @@ import {
   Calendar,
   AlertTriangle,
   RotateCcw,
+  RefreshCw,
+  Plus,
+  Receipt,
+  Loader2,
 } from 'lucide-react';
 
 import {
@@ -193,31 +199,55 @@ export const LPU_CAMPUS_STOPS: CampusStop[] = [
 
 interface UberBookingViewProps {
   onBack: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
 }
 
-type FlowStep = 'search' | 'options' | 'finding' | 'assigned' | 'completed';
+type FlowStep = 'pickup' | 'search' | 'options' | 'finding' | 'assigned' | 'completed';
 type RideType = 'shuttle' | 'cart' | 'rickshaw';
 type SheetSnap = 'peek' | 'half' | 'full';
 type PaymentMethodType = 'CASH' | 'WALLET' | 'RAZORPAY';
 
-export default function UberBookingView({ onBack }: UberBookingViewProps) {
+export default function UberBookingView({ onBack, onHome, onExit, onOpenMenu }: UberBookingViewProps) {
   const { mode, tokens, toggleTheme } = useTheme();
   const { currentUser } = useAuth();
 
   const [step, setStep] = useState<FlowStep>('options');
-  const [pickupStop, setPickupStop] = useState<CampusStop>(LPU_CAMPUS_STOPS[0]);
-  const [dropoffStop, setDropoffStop] = useState<CampusStop | null>(LPU_CAMPUS_STOPS[2]); // Central Library
+
+  const [pickupStop, setPickupStop] = useState<CampusStop>(LPU_CAMPUS_STOPS[0]); // Main Gate
+  const [dropoffStop, setDropoffStop] = useState<CampusStop | null>(LPU_CAMPUS_STOPS[3]); // Block 32
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedRide, setSelectedRide] = useState<RideType>('cart');
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
+
+  // Smart Exit Dialog State
+  const [showLeavePaymentModal, setShowLeavePaymentModal] = useState(false);
+  const [showDiscardModal, setShowDiscardModal] = useState(false);
 
   // Now vs Schedule state
   const [scheduleType, setScheduleType] = useState<'now' | 'schedule'>('now');
   const [scheduledTime, setScheduledTime] = useState<string>('');
   const [passengerCount, setPassengerCount] = useState<number>(1);
 
-  // Payment method selection
+  // Payment method selection & balances
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('CASH');
+  const [walletBalance, setWalletBalance] = useState<number | null>(null);
+  const [paymentConfig, setPaymentConfig] = useState<any | null>(null);
+
+  // Razorpay Test Payment Modal State
+  const [testPaymentModalOpen, setTestPaymentModalOpen] = useState(false);
+  const [testUpiId, setTestUpiId] = useState('success@razorpay');
+  const [currentRazorpayOrder, setCurrentRazorpayOrder] = useState<any | null>(null);
+  const [pendingBookingId, setPendingBookingId] = useState<number | null>(null);
+
+  // Wallet Top-up Modal State
+  const [topupModalOpen, setTopupModalOpen] = useState(false);
+  const [topupAmount, setTopupAmount] = useState<number>(100);
+
+  // Digital Receipt View Modal State
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [currentReceipt, setCurrentReceipt] = useState<any | null>(null);
 
   // Route State
   const [routeInfo, setRouteInfo] = useState<RouteResult | null>(null);
@@ -231,6 +261,7 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
   const [activeBooking, setActiveBooking] = useState<any>(null);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Rating & Completion Feedback State
   const [ratingVal, setRatingVal] = useState<number>(5);
@@ -297,6 +328,33 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
       }
     }
     checkActiveRide();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Fetch Wallet Balance and Payment Config on mount
+  useEffect(() => {
+    let isMounted = true;
+    async function loadPaymentDetails() {
+      try {
+        const [balRes, cfgRes] = await Promise.allSettled([
+          api.getWalletBalance(),
+          api.getPaymentConfig()
+        ]);
+        if (isMounted) {
+          if (balRes.status === 'fulfilled' && balRes.value) {
+            setWalletBalance(balRes.value.balance_inr);
+          }
+          if (cfgRes.status === 'fulfilled' && cfgRes.value) {
+            setPaymentConfig(cfgRes.value);
+          }
+        }
+      } catch (err) {
+        console.warn('Error loading payment details:', err);
+      }
+    }
+    loadPaymentDetails();
     return () => {
       isMounted = false;
     };
@@ -467,16 +525,19 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
 
   const updateRoute = useCallback(
     async (from: CampusStop, to: CampusStop | null) => {
-      if (!to) return;
+      if (!to) {
+        setRouteInfo(null);
+        return;
+      }
       setIsRouting(true);
       try {
-        const snappedStart = snapToNearestRoad(from.coords);
-        const snappedEnd = snapToNearestRoad(to.coords);
-        const route = calculateRoute(snappedStart, snappedEnd);
+        const snappedStart = await snapToNearestRoad(from.coords);
+        const snappedEnd = await snapToNearestRoad(to.coords);
+        const route = await calculateRoute(snappedStart, snappedEnd);
         setRouteInfo(route);
 
         const map = mapRef.current;
-        if (map && map.isStyleLoaded()) {
+        if (map && map.isStyleLoaded() && route && route.coordinates) {
           renderRouteOnMap(map, route, modeRef.current === 'dark');
           fitCameraToRoute(route.coordinates);
         }
@@ -579,7 +640,23 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
         .setLngLat(pickupStopRef.current.coords)
         .addTo(map);
 
+      // Dropoff Marker
       if (dropoffStopRef.current) {
+        if (dropoffMarkerRef.current) dropoffMarkerRef.current.remove();
+        const dropEl = document.createElement('div');
+        dropEl.className = 'flex flex-col items-center pointer-events-none';
+        dropEl.innerHTML = `
+          <div class="px-2 py-0.5 mb-1 bg-black text-white dark:bg-white dark:text-black text-[11px] font-bold rounded shadow-md whitespace-nowrap border border-white/20">
+            Dropoff: ${dropoffStopRef.current.name}
+          </div>
+          <div class="w-6 h-6 bg-black dark:bg-white text-white dark:text-black flex items-center justify-center shadow-2xl border-2 border-white dark:border-black">
+            <div class="w-2 h-2 bg-white dark:bg-black"></div>
+          </div>
+        `;
+        dropoffMarkerRef.current = new maplibregl.Marker({ element: dropEl })
+          .setLngLat(dropoffStopRef.current.coords)
+          .addTo(map);
+
         updateRoute(pickupStopRef.current, dropoffStopRef.current);
       }
     });
@@ -590,10 +667,150 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
     };
   }, []);
 
+  // Synchronize Markers & Route when pickup/dropoff changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (pickupMarkerRef.current) {
+      pickupMarkerRef.current.setLngLat(pickupStop.coords);
+      const el = pickupMarkerRef.current.getElement();
+      const tag = el.querySelector('div');
+      if (tag) tag.innerText = `Pickup: ${pickupStop.name}`;
+    }
+
+    if (dropoffStop) {
+      if (!dropoffMarkerRef.current) {
+        const dropEl = document.createElement('div');
+        dropEl.className = 'flex flex-col items-center pointer-events-none';
+        dropEl.innerHTML = `
+          <div class="px-2 py-0.5 mb-1 bg-black text-white dark:bg-white dark:text-black text-[11px] font-bold rounded shadow-md whitespace-nowrap border border-white/20">
+            Dropoff: ${dropoffStop.name}
+          </div>
+          <div class="w-6 h-6 bg-black dark:bg-white text-white dark:text-black flex items-center justify-center shadow-2xl border-2 border-white dark:border-black">
+            <div class="w-2 h-2 bg-white dark:bg-black"></div>
+          </div>
+        `;
+        dropoffMarkerRef.current = new maplibregl.Marker({ element: dropEl })
+          .setLngLat(dropoffStop.coords)
+          .addTo(map);
+      } else {
+        dropoffMarkerRef.current.setLngLat(dropoffStop.coords);
+        const el = dropoffMarkerRef.current.getElement();
+        const tag = el.querySelector('div');
+        if (tag) tag.innerText = `Dropoff: ${dropoffStop.name}`;
+      }
+    } else if (dropoffMarkerRef.current) {
+      dropoffMarkerRef.current.remove();
+      dropoffMarkerRef.current = null;
+    }
+
+    updateRoute(pickupStop, dropoffStop);
+  }, [pickupStop, dropoffStop, updateRoute]);
+
+  // Step-by-step back navigation according to Problem 1 requirements:
+  // Back moves one step at a time (ride options, then destination, then pickup).
+  // On the "Driver on the way" screen the back button returns to the map without cancelling the trip,
+  // and shows an "active trip" banner that reopens it. Cancel stays a separate, confirmed action.
+  const handleStepBack = useCallback(() => {
+    if (step === 'options') {
+      setStep('search');
+    } else if (step === 'search') {
+      if (dropoffStop) {
+        setStep('options');
+      } else {
+        setStep('pickup');
+      }
+    } else if (step === 'pickup') {
+      onBack();
+    } else if (step === 'finding' || step === 'assigned') {
+      onBack();
+    } else if (step === 'completed') {
+      onBack();
+    } else {
+      onBack();
+    }
+  }, [step, dropoffStop, onBack]);
+
+  const exitNow = useCallback(() => {
+    if (onExit) {
+      onExit();
+    } else if (onHome) {
+      onHome();
+    } else {
+      onBack();
+    }
+  }, [onExit, onHome, onBack]);
+
+  // Smart Exit handler:
+  // - Payment in progress: prompt "Leave payment? Your booking is held for 5 minutes"
+  // - Unsaved form input: prompt "Discard changes?"
+  // - Active trip (driver assigned or finding): Exit returns Home without cancelling!
+  const handleSmartExit = useCallback(() => {
+    if (testPaymentModalOpen || pendingBookingId) {
+      setShowLeavePaymentModal(true);
+      return;
+    }
+
+    if (scheduleType === 'schedule' && scheduledTime) {
+      setShowDiscardModal(true);
+      return;
+    }
+
+    exitNow();
+  }, [testPaymentModalOpen, pendingBookingId, scheduleType, scheduledTime, exitNow]);
+
+  // Escape-to-close handler: closes top-most modal first, then triggers exit
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showLeavePaymentModal) {
+          setShowLeavePaymentModal(false);
+        } else if (showDiscardModal) {
+          setShowDiscardModal(false);
+        } else if (testPaymentModalOpen) {
+          setShowLeavePaymentModal(true);
+        } else if (topupModalOpen) {
+          setTopupModalOpen(false);
+        } else if (receiptModalOpen) {
+          setReceiptModalOpen(false);
+        } else if (cancelModalOpen) {
+          setCancelModalOpen(false);
+        } else {
+          handleSmartExit();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    showLeavePaymentModal,
+    showDiscardModal,
+    testPaymentModalOpen,
+    topupModalOpen,
+    receiptModalOpen,
+    cancelModalOpen,
+    handleSmartExit,
+  ]);
+
+  // Handle Pickup Selection
+  const handleSelectPickup = (stop: CampusStop) => {
+    setPickupStop(stop);
+    setStep('search');
+    const map = mapRef.current;
+    if (map && pickupMarkerRef.current) {
+      pickupMarkerRef.current.setLngLat(stop.coords);
+    }
+    if (dropoffStop) {
+      updateRoute(stop, dropoffStop);
+    }
+  };
+
   // Handle Dropoff Selection
   const handleSelectDropoff = (stop: CampusStop) => {
     setDropoffStop(stop);
     setStep('options');
+    setSearchQuery('');
 
     const map = mapRef.current;
     if (!map) return;
@@ -623,10 +840,41 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
     if (!dropoffStop) return;
     setBookingLoading(true);
     setBookingError(null);
-    setStep('finding');
 
     const vehicleTypeKey =
       selectedRide === 'shuttle' ? 'SHUTTLE' : selectedRide === 'cart' ? 'GOLF_CART' : 'ERICKSHAW';
+
+    const fareQuote = fareQuotes[vehicleTypeKey];
+    const fareInr = selectedRide === 'shuttle' ? 0 : isPriorityRider ? 0 : (fareQuote?.final_fare_inr ?? (selectedRide === 'cart' ? 13 : 15));
+    const farePaise = fareInr * 100;
+
+    // 1. If Wallet selected: Check balance before booking
+    if (paymentMethod === 'WALLET' && fareInr > 0) {
+      let currentBal = walletBalance;
+      if (currentBal === null) {
+        try {
+          const balRes = await api.getWalletBalance();
+          currentBal = balRes.balance_inr;
+          setWalletBalance(currentBal);
+        } catch (e: any) {
+          console.warn('Could not verify wallet:', e);
+        }
+      }
+      if (currentBal !== null && currentBal < fareInr) {
+        setBookingError(`Wallet balance ₹${currentBal.toFixed(2)}, add money to book`);
+        setBookingLoading(false);
+        return;
+      }
+    }
+
+    // 2. If Razorpay selected: check configuration
+    if (paymentMethod === 'RAZORPAY' && fareInr > 0) {
+      if (paymentConfig && !paymentConfig.configured) {
+        setBookingError('Online payments are not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend/.env.');
+        setBookingLoading(false);
+        return;
+      }
+    }
 
     try {
       const payload: any = {
@@ -634,7 +882,7 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
         drop_stop_id: dropoffStop.backendId,
         passenger_count: passengerCount,
         vehicle_type: vehicleTypeKey,
-        payment_method: paymentMethod,
+        payment_method: selectedRide === 'shuttle' ? 'CASH' : paymentMethod,
         is_priority: isPriorityRider,
         scheduled_for: scheduleType === 'schedule' && scheduledTime ? new Date(scheduledTime).toISOString() : null,
       };
@@ -642,11 +890,47 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
       const result = await api.createBooking(payload);
       setActiveBooking(result);
 
-      if (result.status === 'ACCEPTED' || result.status === 'ARRIVING') {
-        setStep('assigned');
-      } else {
-        // REQUESTED state: stay on 'finding' until driver acceptance event
+      if (fareInr === 0 || paymentMethod === 'CASH') {
+        // Free ride or Cash on vehicle
         setStep('finding');
+        // Smooth transition to driver card after finding radar HUD
+        setTimeout(async () => {
+          try {
+            const fresh = await api.getBooking(result.id);
+            if (fresh) {
+              setActiveBooking(fresh);
+              if (fresh.status === 'ACCEPTED' || fresh.status === 'ARRIVING' || fresh.assigned_driver) {
+                setStep('assigned');
+              }
+            }
+          } catch {}
+        }, 1400);
+      } else if (paymentMethod === 'WALLET') {
+        // Atomic wallet deduction in database transaction
+        await api.payWithWallet(result.id);
+        const fresh = await api.getBooking(result.id);
+        setActiveBooking(fresh || result);
+        const updatedBal = await api.getWalletBalance();
+        setWalletBalance(updatedBal.balance_inr);
+
+        setStep('finding');
+        setTimeout(async () => {
+          try {
+            const assigned = await api.getBooking(result.id);
+            if (assigned) {
+              setActiveBooking(assigned);
+              if (assigned.status === 'ACCEPTED' || assigned.status === 'ARRIVING' || assigned.assigned_driver) {
+                setStep('assigned');
+              }
+            }
+          } catch {}
+        }, 1400);
+      } else if (paymentMethod === 'RAZORPAY') {
+        // Create Razorpay Order
+        const order = await api.createPaymentOrder(result.fare_amount_paise || farePaise, result.id);
+        setCurrentRazorpayOrder(order);
+        setPendingBookingId(result.id);
+        setTestPaymentModalOpen(true);
       }
     } catch (err: any) {
       console.error('Booking failed:', err);
@@ -657,11 +941,73 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
     }
   };
 
+  const handleExecuteTestPayment = async () => {
+    if (!currentRazorpayOrder || !pendingBookingId) return;
+    setIsSubmitting(true);
+    try {
+      if (testUpiId.trim() === 'failure@razorpay' || testUpiId.toLowerCase().includes('fail')) {
+        setTestPaymentModalOpen(false);
+        setBookingError('Payment failed: Bank transaction declined by test UPI provider (failure@razorpay).');
+        return;
+      }
+
+      await api.testCheckout(currentRazorpayOrder.order_id, pendingBookingId, testUpiId.trim());
+      setTestPaymentModalOpen(false);
+      setBookingError(null);
+
+      const fresh = await api.getBooking(pendingBookingId);
+      setActiveBooking(fresh);
+
+      setStep('finding');
+      setTimeout(async () => {
+        try {
+          const assigned = await api.getBooking(pendingBookingId);
+          if (assigned) {
+            setActiveBooking(assigned);
+            setStep('assigned');
+          }
+        } catch {}
+      }, 1400);
+    } catch (err: any) {
+      setTestPaymentModalOpen(false);
+      setBookingError(`Payment failed: ${err.message}. Click Retry to try again.`);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleTopupWallet = async () => {
+    if (!topupAmount || topupAmount <= 0) return;
+    setIsSubmitting(true);
+    try {
+      const res = await api.topupWallet(topupAmount);
+      setWalletBalance(res.balance_inr);
+      setTopupModalOpen(false);
+      setBookingError(null);
+    } catch (err: any) {
+      alert(`Top-up failed: ${err.message}`);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleViewReceipt = async (bookingId?: number) => {
+    const id = bookingId || activeBooking?.id;
+    if (!id) return;
+    try {
+      const receipt = await api.getPaymentReceipt(id);
+      setCurrentReceipt(receipt);
+      setReceiptModalOpen(true);
+    } catch (err: any) {
+      alert(`Could not load receipt: ${err.message}`);
+    }
+  };
+
   // Cancel Booking
   const handleCancelBooking = async () => {
     if (!activeBooking) return;
     try {
-      const res = await api.cancelBooking(activeBooking.id, cancelReason);
+      await api.cancelBooking(activeBooking.id, cancelReason);
       setActiveBooking(null);
       setCancelModalOpen(false);
       setStep('options');
@@ -768,22 +1114,48 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
             </div>
             <div className="text-right">
               <span className="font-bold text-sm text-black dark:text-white">
-                {cartQuote ? `₹${cartQuote.final_fare_inr}` : isPriorityRider ? '₹0' : '₹10-15'}
+                {cartQuote ? `₹${cartQuote.final_fare_inr}` : isPriorityRider ? '₹0' : '₹13'}
               </span>
               <span className="block text-[10px] text-[#5E5E5E] dark:text-[#A6A6A6]">
-                {isPriorityRider ? '100% Subsidized' : 'Server quote'}
+                {isPriorityRider ? '100% Subsidized' : 'Student Fare'}
               </span>
             </div>
           </div>
 
-          {/* Fare breakdown pill if selected */}
-          {selectedRide === 'cart' && cartQuote?.breakdown && (
-            <div className="mt-2.5 pt-2.5 border-t border-[#E2E2E2] dark:border-[#333333] text-[11px] text-[#5E5E5E] dark:text-[#A6A6A6] space-y-1">
-              {cartQuote.breakdown.map((item: string, idx: number) => (
-                <div key={idx} className="flex items-center justify-between">
-                  <span>{item}</span>
-                </div>
-              ))}
+          {/* Tidy Two-Column Fare Breakdown Table */}
+          {selectedRide === 'cart' && (
+            <div className="mt-3 pt-2.5 border-t border-[#E2E2E2] dark:border-[#333333] text-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#5E5E5E] dark:text-[#A6A6A6] mb-1.5">
+                Fare Breakdown
+              </div>
+              <table className="w-full text-xs">
+                <tbody className="divide-y divide-[#E2E2E2]/60 dark:divide-[#333333]/60">
+                  <tr>
+                    <td className="py-1 text-[#5E5E5E] dark:text-[#A6A6A6]">Base Campus Pickup</td>
+                    <td className="py-1 text-right font-medium text-black dark:text-white">₹{cartQuote?.base_fare_inr ?? 10}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 text-[#5E5E5E] dark:text-[#A6A6A6]">
+                      Campus Transit ({cartQuote?.distance_km ?? (routeInfo ? (routeInfo.distanceMeters / 1000).toFixed(1) : '0.6')} km)
+                    </td>
+                    <td className="py-1 text-right font-medium text-black dark:text-white">₹{cartQuote?.distance_fare_inr ?? 3}</td>
+                  </tr>
+                  {cartQuote?.is_peak && (
+                    <tr>
+                      <td className="py-1 text-amber-600 dark:text-amber-400">Peak Surge (+25%)</td>
+                      <td className="py-1 text-right font-medium text-amber-600 dark:text-amber-400">+₹{cartQuote.peak_surcharge_inr}</td>
+                    </tr>
+                  )}
+                  <tr>
+                    <td className="py-1 text-[#5E5E5E] dark:text-[#A6A6A6]">Tariff Type</td>
+                    <td className="py-1 text-right font-medium text-emerald-600 dark:text-emerald-400">Student Fare</td>
+                  </tr>
+                  <tr className="font-bold border-t border-black/20 dark:border-white/20">
+                    <td className="pt-1.5 text-black dark:text-white">Total Amount</td>
+                    <td className="pt-1.5 text-right text-black dark:text-white">₹{cartQuote?.final_fare_inr ?? 13}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           )}
         </div>
@@ -818,9 +1190,34 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
               <span className="font-bold text-sm text-black dark:text-white">
                 {rickshawQuote ? `₹${rickshawQuote.final_fare_inr}` : '₹15'}
               </span>
-              <span className="block text-[10px] text-[#5E5E5E] dark:text-[#A6A6A6]">Fixed flat</span>
+              <span className="block text-[10px] text-[#5E5E5E] dark:text-[#A6A6A6]">Flat fare</span>
             </div>
           </div>
+
+          {/* Tidy Two-Column Fare Breakdown Table */}
+          {selectedRide === 'rickshaw' && (
+            <div className="mt-3 pt-2.5 border-t border-[#E2E2E2] dark:border-[#333333] text-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#5E5E5E] dark:text-[#A6A6A6] mb-1.5">
+                Fare Breakdown
+              </div>
+              <table className="w-full text-xs">
+                <tbody className="divide-y divide-[#E2E2E2]/60 dark:divide-[#333333]/60">
+                  <tr>
+                    <td className="py-1 text-[#5E5E5E] dark:text-[#A6A6A6]">Stand-to-Stand Flat Tariff</td>
+                    <td className="py-1 text-right font-medium text-black dark:text-white">₹{rickshawQuote?.final_fare_inr ?? 15}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 text-[#5E5E5E] dark:text-[#A6A6A6]">Tariff Type</td>
+                    <td className="py-1 text-right font-medium text-blue-600 dark:text-blue-400">Flat fare</td>
+                  </tr>
+                  <tr className="font-bold border-t border-black/20 dark:border-white/20">
+                    <td className="pt-1.5 text-black dark:text-white">Total Amount</td>
+                    <td className="pt-1.5 text-right text-black dark:text-white">₹{rickshawQuote?.final_fare_inr ?? 15}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {/* Schedule & Payment Config Controls */}
@@ -862,37 +1259,86 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
           )}
 
           {/* Payment Method Selector */}
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-black dark:text-white">Payment Method</span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                TEST PAYMENTS
-              </span>
+              {paymentConfig?.is_test_key && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                  TEST PAYMENTS
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-3 gap-2">
               {[
-                { id: 'CASH', label: 'Cash', icon: Banknote },
-                { id: 'WALLET', label: 'Wallet', icon: Wallet },
-                { id: 'RAZORPAY', label: 'UPI/Card', icon: CreditCard },
+                { id: 'CASH', label: 'Cash', icon: Banknote, extra: 'Pay driver' },
+                {
+                  id: 'WALLET',
+                  label: 'Wallet',
+                  icon: Wallet,
+                  extra: walletBalance !== null ? `₹${walletBalance.toFixed(0)}` : '...'
+                },
+                {
+                  id: 'RAZORPAY',
+                  label: 'UPI/Card',
+                  icon: CreditCard,
+                  extra: paymentConfig?.configured === false ? 'Disabled' : 'Online'
+                },
               ].map((m) => {
                 const Icon = m.icon;
                 const isSel = paymentMethod === m.id;
+                const isDisabled = m.id === 'RAZORPAY' && paymentConfig && !paymentConfig.configured;
                 return (
                   <button
                     key={m.id}
+                    disabled={isDisabled}
                     onClick={() => setPaymentMethod(m.id as any)}
-                    className={`py-2 px-2.5 rounded-xl border flex flex-col items-center gap-1 text-center transition-all ${
-                      isSel
-                        ? 'border-black dark:border-white bg-[#F3F3F3] dark:bg-[#2A2A2A] font-bold'
-                        : 'border-[#E2E2E2] dark:border-[#333333] text-[#5E5E5E] dark:text-[#A6A6A6]'
+                    className={`py-2 px-2 rounded-xl border flex flex-col items-center gap-0.5 text-center transition-all ${
+                      isDisabled
+                        ? 'opacity-40 border-dashed border-gray-300 dark:border-gray-700 cursor-not-allowed'
+                        : isSel
+                        ? 'border-black dark:border-white bg-[#F3F3F3] dark:bg-[#2A2A2A] font-bold shadow-sm'
+                        : 'border-[#E2E2E2] dark:border-[#333333] text-[#5E5E5E] dark:text-[#A6A6A6] hover:bg-[#F3F3F3] dark:hover:bg-[#2A2A2A]'
                     }`}
                   >
                     <Icon className="w-4 h-4" />
-                    <span className="text-[11px]">{m.label}</span>
+                    <span className="text-[11px] font-semibold">{m.label}</span>
+                    <span className="text-[9px] text-[#5E5E5E] dark:text-[#A6A6A6] truncate max-w-full">
+                      {m.extra}
+                    </span>
                   </button>
                 );
               })}
             </div>
+
+            {/* Wallet warning & Top Up button if insufficient */}
+            {paymentMethod === 'WALLET' && selectedRide !== 'shuttle' && walletBalance !== null && walletBalance < (cartQuote?.final_fare_inr ?? 13) && (
+              <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-between text-xs text-amber-700 dark:text-amber-400">
+                <span className="font-medium">
+                  Wallet balance ₹{walletBalance.toFixed(2)}, add money
+                </span>
+                <button
+                  onClick={() => setTopupModalOpen(true)}
+                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded text-[11px] flex items-center gap-1 shadow-sm transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Top up</span>
+                </button>
+              </div>
+            )}
+
+            {/* Online payment unconfigured notice or test hints */}
+            {paymentConfig && !paymentConfig.configured && (
+              <div id="unconfigured-payment-notice" className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-400">
+                Online payments are not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend/.env.
+              </div>
+            )}
+
+            {paymentMethod === 'RAZORPAY' && paymentConfig?.configured && (
+              <div className="text-[11px] text-[#5E5E5E] dark:text-[#A6A6A6] bg-[#F3F3F3] dark:bg-[#2A2A2A] p-2 rounded-lg flex items-center justify-between">
+                <span>Test UPI ID:</span>
+                <span className="font-mono font-bold text-black dark:text-white">success@razorpay</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -906,41 +1352,81 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
       {/* ============================================================== */}
       <aside className="hidden lg:flex lg:w-[420px] lg:h-full lg:flex-col lg:justify-between border-r border-[#E2E2E2] dark:border-[#333333] bg-white dark:bg-[#1C1C1C] z-30 shadow-2xl relative overflow-hidden">
         {/* Top Header */}
-        <div className="p-5 border-b border-[#E2E2E2] dark:border-[#333333] flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <div className="p-4 sm:p-5 border-b border-[#E2E2E2] dark:border-[#333333] flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
             <button
-              onClick={step === 'search' ? onBack : () => setStep('search')}
-              className="w-10 h-10 rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] text-black dark:text-white flex items-center justify-center hover:bg-[#E2E2E2] dark:hover:bg-[#333333] transition-colors"
+              id="app-back-button"
+              onClick={handleStepBack}
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] text-black dark:text-white flex items-center justify-center hover:bg-[#E2E2E2] dark:hover:bg-[#333333] transition-colors border border-gray-200 dark:border-gray-700 shadow-sm shrink-0 active:scale-95 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white"
               aria-label="Back"
+              title="Go Back"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-5 h-5 stroke-[2.5]" />
             </button>
-            <div>
-              <h1 className="font-black text-xl tracking-tight text-black dark:text-white">UniCart</h1>
-              <span className="text-[11px] font-semibold text-[#5E5E5E] dark:text-[#A6A6A6] uppercase tracking-wider">
-                LPU Transit System
-              </span>
-            </div>
+            <button
+              id="app-home-link"
+              onClick={handleSmartExit}
+              className="flex items-center gap-2 group text-left focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white rounded-xl p-1"
+              title="Return to Home"
+            >
+              <div className="w-7 h-7 rounded-lg bg-black dark:bg-white text-white dark:text-black flex items-center justify-center font-bold text-xs shadow-sm">
+                <Home className="w-3.5 h-3.5" />
+              </div>
+              <div>
+                <h1 className="font-black text-lg tracking-tight text-black dark:text-white group-hover:text-emerald-500 transition-colors">UniCart</h1>
+                <span className="text-[10px] font-semibold text-[#5E5E5E] dark:text-[#A6A6A6] uppercase tracking-wider block -mt-0.5">
+                  {step === 'options' ? 'Choose Ride' : step === 'search' ? 'Where to?' : step === 'pickup' ? 'Select Pickup' : 'Ride Tracking'}
+                </span>
+              </div>
+            </button>
           </div>
 
-          <button
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-            className="w-10 h-10 rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] text-black dark:text-white flex items-center justify-center hover:bg-[#E2E2E2] dark:hover:bg-[#333333] transition-colors"
-          >
-            {mode === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] text-black dark:text-white flex items-center justify-center hover:bg-[#E2E2E2] dark:hover:bg-[#333333] transition-colors border border-[#E2E2E2] dark:border-gray-700/60 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white"
+            >
+              {mode === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+            </button>
+            {onOpenMenu && (
+              <button
+                id="app-menu-button"
+                onClick={onOpenMenu}
+                aria-label="Open Menu"
+                className="h-11 px-3.5 rounded-full bg-black dark:bg-white text-white dark:text-black flex items-center justify-center hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors shadow-sm text-xs font-bold focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white"
+                title="Menu"
+              >
+                <Menu className="w-4 h-4" />
+                <span className="ml-1 hidden xl:inline">Menu</span>
+              </button>
+            )}
+            {/* Standardized EXIT Button */}
+            <button
+              id="app-exit-button"
+              onClick={handleSmartExit}
+              aria-label="Exit Book a Ride"
+              title="Exit Book a Ride"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-gray-800/90 hover:bg-[#EAEAEA] dark:hover:bg-gray-700 text-black dark:text-white flex items-center justify-center border border-[#E2E2E2] dark:border-gray-700/60 shadow-sm transition-all active:scale-95 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
+            >
+              <X className="w-5 h-5 stroke-[2.5]" />
+            </button>
+          </div>
         </div>
+
 
         {/* Panel Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {/* Pickup and Destination Inputs */}
           <div className="space-y-2.5 bg-[#F3F3F3] dark:bg-[#2A2A2A] p-3.5 rounded-[12px]">
-            <div className="flex items-center gap-3">
-              <div className="w-3 h-3 rounded-full bg-black dark:bg-white shrink-0" />
+            <div
+              onClick={() => setStep('pickup')}
+              className="flex items-center gap-3 cursor-pointer hover:opacity-80 transition-opacity"
+            >
+              <div className="w-3 h-3 rounded-full bg-emerald-500 shrink-0" />
               <div className="flex-1 min-w-0">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-[#5E5E5E] dark:text-[#A6A6A6]">
-                  Pickup Point
+                  Pickup Point (Click to change)
                 </span>
                 <span className="font-semibold text-sm text-black dark:text-white truncate block">
                   {pickupStop.name}
@@ -951,38 +1437,129 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
 
             <div className="border-t border-[#E2E2E2] dark:border-[#333333] my-1" />
 
-            <div className="flex items-center gap-3">
+            <div
+              onClick={() => setStep('search')}
+              className="flex items-center gap-3 cursor-pointer"
+            >
               <div className="w-3 h-3 bg-black dark:bg-white shrink-0" />
               <div className="flex-1 min-w-0">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-[#5E5E5E] dark:text-[#A6A6A6]">
                   Destination
                 </span>
-                <input
-                  type="text"
-                  placeholder="Where to on campus?"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-transparent text-sm font-semibold text-black dark:text-white placeholder-[#5E5E5E] dark:placeholder-[#A6A6A6] outline-none"
-                />
+                {step === 'options' ? (
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-sm text-black dark:text-white truncate">
+                      {dropoffStop ? dropoffStop.name : 'Choose a destination'}
+                    </span>
+                    {dropoffStop && (
+                      <button
+                        id="clear-destination-button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDropoffStop(null);
+                        }}
+                        className="p-1 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full"
+                        title="Clear destination"
+                      >
+                        <X className="w-3.5 h-3.5 text-gray-500" />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    placeholder="Where to on campus?"
+                    value={searchQuery}
+                    autoFocus={step === 'search'}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full bg-transparent text-sm font-semibold text-black dark:text-white placeholder-[#5E5E5E] dark:placeholder-[#A6A6A6] outline-none"
+                  />
+                )}
               </div>
-              {searchQuery ? (
-                <button onClick={() => setSearchQuery('')}>
-                  <X className="w-4 h-4 text-[#5E5E5E]" />
-                </button>
-              ) : (
-                <Search className="w-4 h-4 text-[#5E5E5E] shrink-0" />
+              {step !== 'options' && (
+                searchQuery ? (
+                  <button onClick={(e) => { e.stopPropagation(); setSearchQuery(''); }}>
+                    <X className="w-4 h-4 text-[#5E5E5E]" />
+                  </button>
+                ) : (
+                  <Search className="w-4 h-4 text-[#5E5E5E] shrink-0" />
+                )
               )}
             </div>
           </div>
 
           {bookingError && (
-            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{bookingError}</span>
+            <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="flex-1 font-medium">{bookingError}</span>
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  id="error-retry-button"
+                  onClick={() => {
+                    setBookingError(null);
+                    if (paymentMethod === 'RAZORPAY' && pendingBookingId && currentRazorpayOrder) {
+                      setTestPaymentModalOpen(true);
+                    } else {
+                      handleConfirmRide();
+                    }
+                  }}
+                  className="px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 shadow-sm transition-colors"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry</span>
+                </button>
+                {bookingError.includes('add money') && (
+                  <button
+                    onClick={() => setTopupModalOpen(true)}
+                    className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center gap-1 shadow-sm transition-colors"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Top up Wallet</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
-          {/* If step === 'search': List stops */}
+          {/* If step === 'pickup': List stops to select pickup */}
+          {step === 'pickup' && (
+            <div className="space-y-1.5 pt-2">
+              <div className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider px-1 flex items-center justify-between">
+                <span>Select Pickup Stop</span>
+                <span className="text-[10px] text-gray-500">Step 1 of 3</span>
+              </div>
+              <div className="divide-y divide-[#E2E2E2] dark:divide-[#333333] max-h-[380px] overflow-y-auto pr-1">
+                {LPU_CAMPUS_STOPS.map((stop) => (
+                  <button
+                    key={stop.id}
+                    onClick={() => handleSelectPickup(stop)}
+                    className={`w-full py-2.5 px-2 flex items-center justify-between text-left hover:bg-[#F3F3F3] dark:hover:bg-[#2A2A2A] rounded-[8px] transition-colors ${
+                      pickupStop.id === stop.id ? 'bg-emerald-500/10 font-bold' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <MapPin className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-black dark:text-white truncate">
+                          {stop.name}
+                        </div>
+                        <div className="text-xs text-[#5E5E5E] dark:text-[#A6A6A6] truncate">
+                          {stop.area} &middot; {stop.code}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#5E5E5E] shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* If step === 'search': List stops for destination */}
           {step === 'search' && (
             <div className="space-y-1.5 pt-2">
               <div className="text-[11px] font-bold text-[#5E5E5E] dark:text-[#A6A6A6] uppercase tracking-wider px-1">
@@ -1022,13 +1599,20 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
                 <div>
                   <h2 className="font-bold text-base text-black dark:text-white">Choose a ride</h2>
                   <div className="flex items-center gap-1.5 mt-0.5">
-                    {isRouting ? (
-                      <span className="text-xs text-[#5E5E5E] animate-pulse">Snapping route...</span>
-                    ) : routeInfo ? (
-                      <span className="text-xs font-semibold text-black dark:text-white">
-                        {routeInfo.formattedDistance}, {routeInfo.formattedDuration}
+                    {dropoffStop ? (
+                      isRouting ? (
+                        <span className="text-xs text-[#5E5E5E] animate-pulse">Snapping route...</span>
+                      ) : (
+                        <span className="text-xs font-semibold text-black dark:text-white">
+                          {pickupStop.name} to {dropoffStop.name}
+                          {routeInfo ? ` · ${routeInfo.formattedDistance}, ${routeInfo.formattedDuration}` : ''}
+                        </span>
+                      )
+                    ) : (
+                      <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                        Choose a destination
                       </span>
-                    ) : null}
+                    )}
                   </div>
                 </div>
 
@@ -1170,6 +1754,16 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
                   <span>Cancel</span>
                 </button>
               </div>
+
+              {/* View Digital Receipt button */}
+              <button
+                id="view-receipt-button"
+                onClick={() => handleViewReceipt(activeBooking.id)}
+                className="uber-btn-secondary w-full h-10 min-h-[40px] text-xs font-bold flex items-center justify-center gap-1.5"
+              >
+                <Receipt className="w-4 h-4 text-emerald-600" />
+                <span>View Digital Receipt</span>
+              </button>
             </div>
           )}
 
@@ -1250,30 +1844,46 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
                 </div>
               )}
 
-              <button
-                onClick={() => {
-                  setActiveBooking(null);
-                  setStep('options');
-                  setRatingSubmitted(false);
-                }}
-                className="uber-btn-secondary w-full text-xs font-bold"
-              >
-                Book Another Ride
-              </button>
+              <div className="space-y-2 pt-1">
+                <button
+                  id="view-receipt-button"
+                  onClick={() => handleViewReceipt(activeBooking.id)}
+                  className="uber-btn-secondary w-full text-xs font-bold flex items-center justify-center gap-1.5"
+                >
+                  <Receipt className="w-4 h-4 text-emerald-600" />
+                  <span>View Digital Receipt</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveBooking(null);
+                    setStep('options');
+                    setRatingSubmitted(false);
+                  }}
+                  className="uber-btn-secondary w-full text-xs font-bold"
+                >
+                  Book Another Ride
+                </button>
+              </div>
             </div>
           )}
         </div>
 
         {/* Sticky Confirm Button at Bottom of Desktop Panel */}
         {step === 'options' && (
-          <div className="p-4 border-t border-[#E2E2E2] dark:border-[#333333] bg-white dark:bg-[#1C1C1C] sticky bottom-0">
+          <div className="p-4 border-t border-[#E2E2E2] dark:border-[#333333] bg-white dark:bg-[#1C1C1C] shrink-0 sticky bottom-0">
             <button
+              id="confirm-ride-button"
               onClick={handleConfirmRide}
-              disabled={bookingLoading}
-              className="uber-btn-primary w-full disabled:opacity-50 flex items-center justify-center gap-2"
+              disabled={bookingLoading || isSubmitting || !dropoffStop}
+              className="uber-btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
-              {bookingLoading ? (
-                <span>Requesting Dispatch...</span>
+              {bookingLoading || isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Requesting Dispatch...</span>
+                </>
+              ) : !dropoffStop ? (
+                <span>Choose a destination</span>
               ) : (
                 <span>
                   Confirm {selectedRide === 'shuttle' ? 'Shuttle' : selectedRide === 'cart' ? 'Golf Cart' : 'E-Rickshaw'}
@@ -1292,22 +1902,59 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
 
         {/* Mobile Floating Top Bar */}
         <div className="lg:hidden absolute top-4 left-4 right-4 z-20 flex items-center justify-between pointer-events-none">
-          <button
-            onClick={step === 'search' ? onBack : () => setStep('search')}
-            className="w-11 h-11 rounded-full bg-white dark:bg-black text-black dark:text-white flex items-center justify-center shadow-md border border-[#E2E2E2] dark:border-[#333333] pointer-events-auto active:scale-95"
-            aria-label="Back"
-          >
-            <ArrowLeft className="w-5 h-5 stroke-[2.5]" />
-          </button>
+          <div className="flex items-center gap-2 pointer-events-auto">
+            <button
+              id="app-back-button-mobile"
+              onClick={handleStepBack}
+              className="w-11 h-11 rounded-full bg-white dark:bg-black text-black dark:text-white flex items-center justify-center shadow-md border border-[#E2E2E2] dark:border-[#333333] active:scale-95"
+              aria-label="Back"
+              title="Go Back"
+            >
+              <ArrowLeft className="w-5 h-5 stroke-[2.5]" />
+            </button>
+            <button
+              id="app-home-link-mobile"
+              onClick={onHome || onBack}
+              className="h-11 px-3 rounded-full bg-white dark:bg-black text-black dark:text-white flex items-center gap-1.5 shadow-md border border-[#E2E2E2] dark:border-[#333333] active:scale-95 text-xs font-bold"
+              title="Return to Home"
+            >
+              <Home className="w-4 h-4" />
+              <span>UniCart</span>
+            </button>
+          </div>
 
-          <button
-            onClick={toggleTheme}
-            aria-label="Toggle theme"
-            className="w-10 h-10 rounded-full bg-white dark:bg-black text-black dark:text-white flex items-center justify-center shadow-md border border-[#E2E2E2] dark:border-[#333333] pointer-events-auto"
-          >
-            {mode === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
+          <div className="flex items-center gap-2 pointer-events-auto">
+            <button
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white dark:bg-black text-black dark:text-white flex items-center justify-center shadow-md border border-[#E2E2E2] dark:border-[#333333] focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white"
+            >
+              {mode === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+            </button>
+            {onOpenMenu && (
+              <button
+                id="app-menu-button-mobile"
+                onClick={onOpenMenu}
+                aria-label="Open Menu"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-black dark:bg-white text-white dark:text-black flex items-center justify-center shadow-md border border-gray-700 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white"
+                title="Menu"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+            )}
+            {/* Standardized Mobile EXIT Button */}
+            <button
+              id="app-exit-button-mobile"
+              onClick={handleSmartExit}
+              aria-label="Exit Book a Ride"
+              title="Exit Book a Ride"
+              className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white dark:bg-black text-black dark:text-white flex items-center justify-center shadow-md border border-[#E2E2E2] dark:border-[#333333] active:scale-95 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
+            >
+              <X className="w-5 h-5 stroke-[2.5]" />
+            </button>
+          </div>
         </div>
+
 
         {/* Mobile Bottom Sheets */}
         <div className="lg:hidden">
@@ -1329,15 +1976,22 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
                   <div className="w-12 h-1.5 rounded-full bg-[#E2E2E2] dark:bg-[#333333]" />
                 </div>
 
-                <div className="px-5 pb-3 border-b border-[#E2E2E2] dark:border-[#333333] flex items-start justify-between">
+                <div className="px-5 pb-3 border-b border-[#E2E2E2] dark:border-[#333333] flex items-center justify-between">
                   <div>
                     <h2 className="font-bold text-lg text-black dark:text-white">Choose a ride</h2>
                     <div className="text-xs text-[#5E5E5E] dark:text-[#A6A6A6]">
                       To {dropoffStop?.name} &middot; {routeInfo?.formattedDistance}
                     </div>
                   </div>
-                  <button onClick={() => setStep('search')} className="p-1 rounded-full text-[#5E5E5E]">
-                    <X className="w-5 h-5" />
+                  {/* Standardized 44x44px Exit button in sheet header */}
+                  <button
+                    id="sheet-exit-button"
+                    onClick={handleSmartExit}
+                    aria-label="Exit Choose Ride"
+                    title="Exit to Home"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] hover:bg-[#EAEAEA] dark:hover:bg-gray-700 text-black dark:text-white flex items-center justify-center border border-[#E2E2E2] dark:border-gray-700 shadow-sm transition-all active:scale-95 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
+                  >
+                    <X className="w-5 h-5 stroke-[2.5]" />
                   </button>
                 </div>
 
@@ -1348,10 +2002,19 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
                 <div className="p-4 border-t border-[#E2E2E2] dark:border-[#333333] bg-white dark:bg-[#1C1C1C]">
                   <button
                     onClick={handleConfirmRide}
-                    disabled={bookingLoading}
-                    className="uber-btn-primary w-full disabled:opacity-50"
+                    disabled={bookingLoading || isSubmitting || !dropoffStop}
+                    className="uber-btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                   >
-                    <span>Confirm Ride</span>
+                    {bookingLoading || isSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Requesting Dispatch...</span>
+                      </>
+                    ) : !dropoffStop ? (
+                      <span>Choose a destination</span>
+                    ) : (
+                      <span>Confirm {selectedRide === 'shuttle' ? 'Shuttle' : selectedRide === 'cart' ? 'Golf Cart' : 'E-Rickshaw'}</span>
+                    )}
                   </button>
                 </div>
               </motion.div>
@@ -1365,16 +2028,28 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
                 initial={{ y: '100%' }}
                 animate={{ y: 0 }}
                 exit={{ y: '100%' }}
-                className="absolute bottom-0 left-0 right-0 z-30 bg-white dark:bg-[#1C1C1C] rounded-t-[16px] p-6 shadow-2xl border-t border-[#E2E2E2] dark:border-[#333333] text-center space-y-4"
+                className="absolute bottom-0 left-0 right-0 z-30 bg-white dark:bg-[#1C1C1C] rounded-t-[16px] p-6 shadow-2xl border-t border-[#E2E2E2] dark:border-[#333333] space-y-4"
               >
-                <div className="w-12 h-1.5 rounded-full bg-[#E2E2E2] dark:bg-[#333333] mx-auto" />
+                <div className="flex items-center justify-between pb-2 border-b border-[#E2E2E2] dark:border-[#333333]">
+                  <h2 className="font-bold text-base text-black dark:text-white">Finding your ride</h2>
+                  <button
+                    id="sheet-exit-finding-button"
+                    onClick={handleSmartExit}
+                    aria-label="Exit Ride Finding"
+                    title="Exit to Home"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] hover:bg-[#EAEAEA] dark:hover:bg-gray-700 text-black dark:text-white flex items-center justify-center border border-[#E2E2E2] dark:border-gray-700 shadow-sm transition-all active:scale-95 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
+                  >
+                    <X className="w-5 h-5 stroke-[2.5]" />
+                  </button>
+                </div>
                 <div className="w-16 h-16 rounded-full bg-black dark:bg-white text-white dark:text-black mx-auto flex items-center justify-center animate-pulse">
                   <Zap className="w-8 h-8" />
                 </div>
-                <h2 className="font-bold text-xl text-black dark:text-white">Finding your ride</h2>
-                <button onClick={handleCancelBooking} className="text-xs font-semibold text-[#E11900] py-1">
-                  Cancel request
-                </button>
+                <div className="text-center">
+                  <button onClick={handleCancelBooking} className="text-xs font-semibold text-[#E11900] py-1 hover:underline">
+                    Cancel request
+                  </button>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -1402,8 +2077,20 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
                       En route &middot; {activeBooking.pickup_stop?.name || pickupStop.name}
                     </p>
                   </div>
-                  <div className="w-11 h-11 rounded-full bg-black dark:bg-white text-white dark:text-black flex items-center justify-center font-bold">
-                    {activeBooking.assigned_driver?.name ? activeBooking.assigned_driver.name[0] : 'G'}
+                  <div className="flex items-center gap-2">
+                    <div className="w-11 h-11 rounded-full bg-black dark:bg-white text-white dark:text-black flex items-center justify-center font-bold">
+                      {activeBooking.assigned_driver?.name ? activeBooking.assigned_driver.name[0] : 'G'}
+                    </div>
+                    {/* Standardized 44x44px Exit button in Assigned sheet */}
+                    <button
+                      id="sheet-exit-assigned-button"
+                      onClick={handleSmartExit}
+                      aria-label="Exit Ride Tracking"
+                      title="Exit to Home (Keep Ride Active)"
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] hover:bg-[#EAEAEA] dark:hover:bg-gray-700 text-black dark:text-white flex items-center justify-center border border-[#E2E2E2] dark:border-gray-700 shadow-sm transition-all active:scale-95 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
+                    >
+                      <X className="w-5 h-5 stroke-[2.5]" />
+                    </button>
                   </div>
                 </div>
 
@@ -1489,6 +2176,362 @@ export default function UberBookingView({ onBack }: UberBookingViewProps) {
                 className="uber-btn-primary flex-1 text-xs bg-[#E11900] text-white hover:bg-red-700"
               >
                 Confirm Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Razorpay Test Payment Modal */}
+      {testPaymentModalOpen && currentRazorpayOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
+          <div className="w-full max-w-sm bg-white dark:bg-[#1C1C1C] rounded-2xl p-5 border border-[#E2E2E2] dark:border-[#333333] shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#E2E2E2] dark:border-[#333333]">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-blue-500/15 text-blue-500 flex items-center justify-center">
+                  <CreditCard className="w-4 h-4" />
+                </div>
+                <h3 className="font-extrabold text-base text-black dark:text-white">Razorpay Test Gateway</h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                  TEST MODE
+                </span>
+                <button
+                  id="payment-modal-exit-button"
+                  onClick={handleSmartExit}
+                  aria-label="Exit Payment Gateway"
+                  title="Exit Payment"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-gray-800 text-black dark:text-white flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-gray-700 transition-colors focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
+                >
+                  <X className="w-5 h-5 stroke-[2.5]" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3 bg-[#F3F3F3] dark:bg-[#2A2A2A] rounded-xl space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-[#5E5E5E] dark:text-[#A6A6A6]">Order ID:</span>
+                <span className="font-mono font-bold text-black dark:text-white">{currentRazorpayOrder.order_id}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#5E5E5E] dark:text-[#A6A6A6]">Amount:</span>
+                <span className="font-bold text-sm text-black dark:text-white">₹{(currentRazorpayOrder.amount / 100).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#5E5E5E] dark:text-[#A6A6A6]">Merchant:</span>
+                <span className="text-black dark:text-white font-medium">LPU Campus Mobility</span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-black dark:text-white">
+                Enter Test Virtual Payment Address (VPA / UPI ID):
+              </label>
+              <input
+                id="test-upi-input"
+                type="text"
+                value={testUpiId}
+                onChange={(e) => setTestUpiId(e.target.value)}
+                placeholder="success@razorpay or failure@razorpay"
+                className="w-full text-xs font-mono p-2.5 rounded-lg bg-[#F3F3F3] dark:bg-[#2A2A2A] border border-[#E2E2E2] dark:border-[#333333] text-black dark:text-white outline-none focus:border-blue-500"
+              />
+              <div className="flex justify-between text-[10px] text-[#5E5E5E] dark:text-[#A6A6A6] pt-0.5">
+                <button
+                  type="button"
+                  id="fill-success-upi"
+                  onClick={() => setTestUpiId('success@razorpay')}
+                  className="hover:underline text-emerald-600 dark:text-emerald-400 font-bold"
+                >
+                  Quick Fill: success@razorpay
+                </button>
+                <button
+                  type="button"
+                  id="fill-failure-upi"
+                  onClick={() => setTestUpiId('failure@razorpay')}
+                  className="hover:underline text-red-500 font-bold"
+                >
+                  Quick Fill: failure@razorpay
+                </button>
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                id="cancel-payment-button"
+                onClick={handleSmartExit}
+                className="uber-btn-secondary flex-1 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                id="execute-test-payment-button"
+                onClick={handleExecuteTestPayment}
+                disabled={isSubmitting}
+                className="uber-btn-primary flex-1 text-xs bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center gap-1.5"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Processing...</span>
+                  </>
+                ) : (
+                  <span>Simulate Payment</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Wallet Top-Up Modal */}
+      {topupModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
+          <div className="w-full max-w-sm bg-white dark:bg-[#1C1C1C] rounded-2xl p-5 border border-[#E2E2E2] dark:border-[#333333] shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-[#E2E2E2] dark:border-[#333333]">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-emerald-500/15 text-emerald-600 flex items-center justify-center">
+                  <Wallet className="w-4 h-4" />
+                </div>
+                <h3 className="font-extrabold text-base text-black dark:text-white">Top Up Campus Wallet</h3>
+              </div>
+              <button onClick={() => setTopupModalOpen(false)} className="p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full">
+                <X className="w-4 h-4 text-gray-500" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs flex justify-between items-center text-emerald-800 dark:text-emerald-300">
+              <span className="font-medium">Current Balance:</span>
+              <span className="font-bold text-sm">₹{walletBalance !== null ? walletBalance.toFixed(2) : '0.00'}</span>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-black dark:text-white">
+                Select or Enter Top-Up Amount:
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {[50, 100, 200].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setTopupAmount(amt)}
+                    className={`py-2 text-xs font-bold rounded-lg border transition-all ${
+                      topupAmount === amt
+                        ? 'border-black dark:border-white bg-black text-white dark:bg-white dark:text-black'
+                        : 'border-[#E2E2E2] dark:border-[#333333] hover:bg-gray-100 dark:hover:bg-gray-800 text-black dark:text-white'
+                    }`}
+                  >
+                    +₹{amt}
+                  </button>
+                ))}
+              </div>
+              <div className="relative mt-2">
+                <span className="absolute left-3 top-2.5 text-xs font-bold text-gray-500">₹</span>
+                <input
+                  id="topup-amount-input"
+                  type="number"
+                  min="10"
+                  max="5000"
+                  value={topupAmount}
+                  onChange={(e) => setTopupAmount(Number(e.target.value))}
+                  className="w-full text-xs font-bold pl-7 pr-3 py-2.5 rounded-lg bg-[#F3F3F3] dark:bg-[#2A2A2A] border border-[#E2E2E2] dark:border-[#333333] text-black dark:text-white outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                onClick={() => setTopupModalOpen(false)}
+                className="uber-btn-secondary flex-1 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                id="submit-wallet-topup-button"
+                onClick={handleTopupWallet}
+                disabled={isSubmitting}
+                className="uber-btn-primary flex-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-1.5"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Adding...</span>
+                  </>
+                ) : (
+                  <span>Add ₹{topupAmount}</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Digital Receipt View Modal */}
+      {receiptModalOpen && currentReceipt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
+          <div className="w-full max-w-md bg-white dark:bg-[#1C1C1C] rounded-2xl p-6 border border-[#E2E2E2] dark:border-[#333333] shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E2E2E2] dark:border-[#333333]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-full bg-emerald-500/15 text-emerald-600 flex items-center justify-center">
+                  <Receipt className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-black dark:text-white">UniCart Official Receipt</h3>
+                  <span className="text-[10px] text-gray-500">{currentReceipt.receipt_number}</span>
+                </div>
+              </div>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600">
+                {currentReceipt.payment_status}
+              </span>
+            </div>
+
+            <div className="text-xs space-y-2 text-[#5E5E5E] dark:text-[#A6A6A6]">
+              <div className="flex justify-between">
+                <span>Date & Time:</span>
+                <span className="font-medium text-black dark:text-white">{currentReceipt.date}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Passenger:</span>
+                <span className="font-medium text-black dark:text-white">{currentReceipt.passenger_name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Vehicle:</span>
+                <span className="font-medium text-black dark:text-white capitalize">{currentReceipt.vehicle_type}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Pickup:</span>
+                <span className="font-medium text-black dark:text-white">{currentReceipt.pickup_stop}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Destination:</span>
+                <span className="font-medium text-black dark:text-white">{currentReceipt.drop_stop}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Payment Method:</span>
+                <span className="font-bold text-black dark:text-white">{currentReceipt.payment_method}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Transaction Ref:</span>
+                <span className="font-mono text-[11px] text-black dark:text-white">{currentReceipt.transaction_ref}</span>
+              </div>
+            </div>
+
+            <div className="border-t border-[#E2E2E2] dark:border-[#333333] pt-3">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1.5">
+                Fare Breakdown
+              </div>
+              <table className="w-full text-xs">
+                <tbody className="divide-y divide-[#E2E2E2]/60 dark:divide-[#333333]/60">
+                  {currentReceipt.breakdown?.map((b: any, idx: number) => (
+                    <tr key={idx}>
+                      <td className="py-1 text-[#5E5E5E] dark:text-[#A6A6A6]">{b.label}</td>
+                      <td className="py-1 text-right font-medium text-black dark:text-white">{b.amount}</td>
+                    </tr>
+                  ))}
+                  <tr className="font-bold text-sm border-t border-black/20 dark:border-white/20">
+                    <td className="pt-2 text-black dark:text-white">Total Paid</td>
+                    <td className="pt-2 text-right text-emerald-600 dark:text-emerald-400">
+                      ₹{currentReceipt.fare_inr.toFixed(2)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <button
+              onClick={() => setReceiptModalOpen(false)}
+              className="uber-btn-primary w-full text-xs font-bold"
+            >
+              Done / Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* SMART EXIT MODAL: Payment in Progress */}
+      {/* ------------------------------------------------------------- */}
+      {showLeavePaymentModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
+          <div
+            id="leave-payment-modal"
+            className="w-full max-w-sm bg-white dark:bg-[#181f30] text-black dark:text-white rounded-3xl p-6 border border-gray-200 dark:border-gray-700 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-500 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-base text-black dark:text-white">Leave payment?</h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Your booking is held for 5 minutes.
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button
+                id="stay-payment-button"
+                onClick={() => setShowLeavePaymentModal(false)}
+                className="flex-1 py-2.5 rounded-xl bg-gray-200 dark:bg-gray-800 hover:bg-gray-300 dark:hover:bg-gray-700 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white text-black dark:text-white"
+              >
+                Stay
+              </button>
+              <button
+                id="leave-payment-button"
+                onClick={() => {
+                  setShowLeavePaymentModal(false);
+                  setTestPaymentModalOpen(false);
+                  setPendingBookingId(null);
+                  exitNow();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-black dark:bg-white text-white dark:text-black hover:bg-gray-800 dark:hover:bg-gray-200 text-xs font-bold transition shadow-lg focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white"
+              >
+                Leave
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* SMART EXIT MODAL: Discard Unsaved Form Changes */}
+      {/* ------------------------------------------------------------- */}
+      {showDiscardModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
+          <div
+            id="discard-changes-modal"
+            className="w-full max-w-sm bg-white dark:bg-[#181f30] text-black dark:text-white rounded-3xl p-6 border border-gray-200 dark:border-gray-700 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-base text-black dark:text-white">Discard changes?</h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  You have unsaved form details that will be lost.
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button
+                id="keep-editing-button"
+                onClick={() => setShowDiscardModal(false)}
+                className="flex-1 py-2.5 rounded-xl bg-gray-200 dark:bg-gray-800 hover:bg-gray-300 dark:hover:bg-gray-700 text-xs font-bold transition focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white text-black dark:text-white"
+              >
+                Keep editing
+              </button>
+              <button
+                id="confirm-discard-button"
+                onClick={() => {
+                  setShowDiscardModal(false);
+                  setScheduledTime('');
+                  setScheduleType('now');
+                  exitNow();
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition shadow-lg focus:outline-none focus:ring-2 focus:ring-red-400"
+              >
+                Discard
               </button>
             </div>
           </div>

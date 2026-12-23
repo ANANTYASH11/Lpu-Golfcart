@@ -10,6 +10,7 @@ from app.auth import get_current_user, require_roles
 from app.models.user import User
 from app.models.last_mile import BookingRequest
 from app.models.payment import Payment, WalletAccount, WalletLedger, Refund
+import uuid
 from app.schemas.payment import (
     CreateOrderRequest,
     CreateOrderResponse,
@@ -21,10 +22,13 @@ from app.schemas.payment import (
     WalletLedgerResponse,
     WalletLedgerEntry,
     PaymentReceiptResponse,
+    TestCheckoutRequest,
+    PaymentGatewayConfigResponse,
 )
 from app.services.payment_service import (
     create_razorpay_order,
     verify_razorpay_signature,
+    compute_payment_signature,
     verify_webhook_signature,
     get_or_create_wallet,
     topup_wallet,
@@ -35,6 +39,27 @@ from app.services.fare_engine import calculate_fare
 from app.config import settings
 
 router = APIRouter(prefix="/payments", tags=["Payments & Campus Wallet"])
+
+@router.get("/config", response_model=PaymentGatewayConfigResponse)
+def get_payment_gateway_config():
+    """
+    Returns public payment gateway configuration and availability (no secrets printed).
+    """
+    key_id = (settings.RAZORPAY_KEY_ID or "").strip()
+    key_secret = (settings.RAZORPAY_KEY_SECRET or "").strip()
+    has_key = bool(key_id)
+    has_secret = bool(key_secret)
+    configured = has_key and has_secret
+    is_test_key = key_id.startswith("rzp_test_")
+
+    return PaymentGatewayConfigResponse(
+        configured=configured,
+        mode=settings.PAYMENTS_MODE,
+        key_id=key_id if configured else None,
+        key_id_status="present" if has_key else "missing",
+        key_secret_status="present" if has_secret else "missing",
+        is_test_key=is_test_key
+    )
 
 @router.post("/create-order", response_model=CreateOrderResponse)
 def create_payment_order(
@@ -151,6 +176,41 @@ def verify_payment(
         message="Payment verified and captured successfully."
     )
 
+@router.post("/test-checkout", response_model=VerifyPaymentResponse)
+def test_checkout(
+    payload: TestCheckoutRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Test Mode UPI / Card checkout handler for sandbox and automated verification.
+    Accepts success@razorpay (captures payment) and failure@razorpay (rejects with error).
+    """
+    if payload.upi_id == "failure@razorpay" or "fail" in payload.upi_id.lower():
+        # Record payment as FAILED if payment record exists
+        payment = db.query(Payment).filter(Payment.order_id == payload.order_id).first()
+        if payment:
+            payment.status = "FAILED"
+            payment.error_code = "PAYMENT_DECLINED"
+            payment.error_description = "Bank transaction declined by test UPI provider (failure@razorpay)"
+            db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="Bank transaction declined by test UPI provider (failure@razorpay). Please retry payment."
+        )
+
+    # Success case: Generate deterministic payment_id and valid signature using server secret
+    payment_id = f"pay_test_{uuid.uuid4().hex[:10]}"
+    signature = compute_payment_signature(payload.order_id, payment_id)
+
+    verify_req = VerifyPaymentRequest(
+        razorpay_order_id=payload.order_id,
+        razorpay_payment_id=payment_id,
+        razorpay_signature=signature,
+        booking_id=payload.booking_id
+    )
+    return verify_payment(verify_req, db, current_user)
+
 @router.post("/webhook")
 async def razorpay_webhook(
     request: Request,
@@ -193,6 +253,61 @@ async def razorpay_webhook(
                 db.commit()
 
     return {"status": "ok", "event": event_type}
+
+
+@router.get("/receipt/{booking_id}")
+def get_payment_receipt(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Generates verifiable digital payment receipt for a campus ride booking."""
+    booking = db.query(BookingRequest).filter(BookingRequest.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.student_id != current_user.id and current_user.role not in ["ADMIN", "DISPATCHER"]:
+        raise HTTPException(status_code=403, detail="Not authorized to view this receipt")
+
+    payment = db.query(Payment).filter(Payment.booking_id == booking_id).first()
+
+    pickup_name = booking.pickup_stop.name if booking.pickup_stop else "Campus Pickup"
+    drop_name = booking.drop_stop.name if booking.drop_stop else "Campus Destination"
+
+    fare_inr = (booking.fare_amount_paise / 100.0) if booking.fare_amount_paise else 0.0
+    passenger_name = current_user.username.replace("_", " ").title()
+
+    dt = booking.requested_at or datetime.now(timezone.utc)
+    formatted_date = dt.strftime("%d %b %Y, %I:%M %p")
+
+    status_val = payment.status if payment else (booking.payment_status or "CAPTURED")
+
+    return {
+        "receipt_number": f"RCPT-LPU-{booking.id:06d}",
+        "booking_id": booking.id,
+        "date": formatted_date,
+        "paid_at": formatted_date,
+        "user_name": passenger_name,
+        "passenger_name": passenger_name,
+        "passenger_email": current_user.email,
+        "vehicle_type": booking.vehicle_type,
+        "pickup_stop": pickup_name,
+        "drop_stop": drop_name,
+        "payment_method": booking.payment_method,
+        "payment_status": status_val,
+        "status": status_val,
+        "transaction_ref": (payment.payment_id or payment.order_id) if payment else f"LPU-TXN-{booking.id:05d}",
+        "amount_inr": fare_inr,
+        "fare_inr": fare_inr,
+        "fare_paise": booking.fare_amount_paise,
+        "currency": "INR",
+        "breakdown": [
+            {"label": "Base Campus Pickup", "amount": "₹10.00" if fare_inr > 0 else "₹0.00"},
+            {"label": "Campus Transit Fare", "amount": f"₹{max(0, fare_inr - 10):.2f}" if fare_inr >= 10 else f"₹{fare_inr:.2f}"},
+            {"label": "Tariff Type", "amount": "Student Fare"},
+            {"label": "Total Paid", "amount": f"₹{fare_inr:.2f}"}
+        ]
+    }
+
 
 @router.get("/wallet/balance", response_model=WalletBalanceResponse)
 def get_wallet_balance(

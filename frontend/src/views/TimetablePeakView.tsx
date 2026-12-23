@@ -18,14 +18,20 @@ import {
   Moon,
   ChevronRight,
   Sparkles,
+  X,
 } from 'lucide-react';
+
+import AppShellHeader from '../components/AppShellHeader';
 
 interface TimetablePeakViewProps {
   onBack: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
   onBookRide?: () => void;
 }
 
-export default function TimetablePeakView({ onBack, onBookRide }: TimetablePeakViewProps) {
+export default function TimetablePeakView({ onBack, onHome, onExit, onOpenMenu, onBookRide }: TimetablePeakViewProps) {
   const { mode, toggleTheme } = useTheme();
   const { currentUser } = useAuth();
 
@@ -44,6 +50,25 @@ export default function TimetablePeakView({ onBack, onBookRide }: TimetablePeakV
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const [importing, setImporting] = useState<boolean>(false);
+
+  // Keyboard Escape Handler
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (importModalOpen) {
+          setImportModalOpen(false);
+        } else if (onExit) {
+          onExit();
+        } else if (onHome) {
+          onHome();
+        } else {
+          onBack();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [importModalOpen, onExit, onHome, onBack]);
 
   const isAdmin = currentUser?.role === 'ADMIN';
 
@@ -115,60 +140,44 @@ export default function TimetablePeakView({ onBack, onBookRide }: TimetablePeakV
 
   return (
     <div className="min-h-screen bg-white dark:bg-black text-black dark:text-white font-sans transition-colors duration-150 flex flex-col">
-      {/* Top Header */}
-      <header className="sticky top-0 z-40 bg-white/90 dark:bg-black/90 backdrop-blur-md border-b border-[#E2E2E2] dark:border-[#333333] px-4 sm:px-8 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={onBack}
-            className="w-10 h-10 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
-            aria-label="Back"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-extrabold text-lg sm:text-xl tracking-tight">Timetable & Peak Hours</h1>
-              <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500">
-                Official Campus Schedules
-              </span>
-            </div>
-            <p className="text-xs text-[#5E5E5E] dark:text-[#A6A6A6] -mt-0.5 hidden sm:block">
-              Daily university departures, class-change surges, and exam schedules
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {/* CSV Export Button */}
-          <a
-            href={api.exportTimetableCsvUrl()}
-            download="unicart_timetable.csv"
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E2E2E2] dark:border-[#333333] text-xs font-semibold hover:bg-[#F3F3F3] dark:hover:bg-[#2A2A2A] transition-colors"
-            title="Download CSV"
-          >
-            <Download className="w-4 h-4" />
-            <span>Export CSV</span>
-          </a>
-
-          {/* Admin CSV Import Button */}
-          {isAdmin && (
-            <button
-              onClick={() => setImportModalOpen(true)}
-              className="px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 transition-opacity"
+      {/* Top Persistent AppShell Header */}
+      <AppShellHeader
+        title="Timetable & Peak Hours"
+        featureName="Timetable and Peak Hours"
+        subtitle="Daily university departures, class-change surges, and exam schedules"
+        onBack={onBack}
+        onHome={onHome}
+        onExit={onExit}
+        onOpenMenu={onOpenMenu}
+        badge={
+          <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500">
+            Official Campus Schedules
+          </span>
+        }
+        rightAction={
+          <div className="flex items-center gap-2">
+            <a
+              href={api.exportTimetableCsvUrl()}
+              download="unicart_timetable.csv"
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E2E2E2] dark:border-[#333333] text-xs font-semibold hover:bg-[#F3F3F3] dark:hover:bg-[#2A2A2A] transition-colors"
+              title="Download CSV"
             >
-              <Upload className="w-4 h-4" />
-              <span>Import CSV</span>
-            </button>
-          )}
+              <Download className="w-4 h-4" />
+              <span>Export CSV</span>
+            </a>
 
-          <button
-            onClick={toggleTheme}
-            className="w-10 h-10 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
-          >
-            {mode === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-          </button>
-        </div>
-      </header>
+            {isAdmin && (
+              <button
+                onClick={() => setImportModalOpen(true)}
+                className="px-3 py-1.5 rounded-xl bg-black text-white dark:bg-white dark:text-black text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 transition-opacity"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Import CSV</span>
+              </button>
+            )}
+          </div>
+        }
+      />
 
       <main className="flex-1 max-w-5xl mx-auto w-full px-4 sm:px-8 py-6 space-y-6">
         {/* Class-Change Peak Hours Callout Card */}
@@ -384,8 +393,14 @@ export default function TimetablePeakView({ onBack, onBookRide }: TimetablePeakV
                 <FileSpreadsheet className="w-5 h-5 text-blue-500" />
                 <h3 className="font-extrabold text-base">Import Timetable CSV</h3>
               </div>
-              <button onClick={() => setImportModalOpen(false)} className="text-sm">
-                ✕
+              <button
+                id="modal-exit-button"
+                onClick={() => setImportModalOpen(false)}
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-[#2A2A2A] hover:bg-[#EAEAEA] dark:hover:bg-gray-700 flex items-center justify-center text-black dark:text-white border border-[#E2E2E2] dark:border-gray-700 shadow-sm active:scale-95 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
+                aria-label="Exit CSV Import"
+                title="Exit CSV Import"
+              >
+                <X className="w-5 h-5 stroke-[2.5]" />
               </button>
             </div>
 

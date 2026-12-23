@@ -79,9 +79,25 @@ class BookingRequest(Base):
     rating = Column(Integer, nullable=True)  # 1 to 5
     feedback = Column(String(255), nullable=True)
     cancellation_reason = Column(String(255), nullable=True)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     student = relationship("User", back_populates="bookings")
     pickup_stop = relationship("Stop", foreign_keys=[pickup_stop_id])
     drop_stop = relationship("Stop", foreign_keys=[drop_stop_id])
     assigned_cart = relationship("GolfCart", back_populates="bookings")
+    audit_logs = relationship("BookingAuditLog", back_populates="booking", cascade="all, delete-orphan")
+
+class BookingAuditLog(Base):
+    __tablename__ = "booking_audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    booking_id = Column(Integer, ForeignKey("booking_requests.id"), nullable=False)
+    previous_status = Column(String(30), nullable=True)
+    new_status = Column(String(30), nullable=False)
+    action = Column(String(50), nullable=False)
+    reason = Column(String(255), nullable=True)
+    assigned_cart_id = Column(Integer, nullable=True)
+    timestamp = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    booking = relationship("BookingRequest", back_populates="audit_logs")
 

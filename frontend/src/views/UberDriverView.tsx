@@ -16,21 +16,36 @@ import {
   Phone,
   Power,
   Sun,
-  Moon,
   Shield,
 } from 'lucide-react';
+import AppShellHeader from '../components/AppShellHeader';
 
 interface UberDriverViewProps {
   onBack: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
 }
 
-export default function UberDriverView({ onBack }: UberDriverViewProps) {
+export default function UberDriverView({ onBack, onHome, onExit, onOpenMenu }: UberDriverViewProps) {
   const { mode, tokens, toggleTheme } = useTheme();
   const [driverType, setDriverType] = useState<'cart' | 'shuttle'>('cart');
   const [isOnline, setIsOnline] = useState(true);
   const [assignedBooking, setAssignedBooking] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  // Escape key to exit
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (onExit) onExit();
+        else if (onBack) onBack();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onExit, onBack]);
 
   // Poll / SSE for assigned booking
   const loadAssignedBooking = async () => {
@@ -75,47 +90,25 @@ export default function UberDriverView({ onBack }: UberDriverViewProps) {
   return (
     <div className="min-h-screen bg-white dark:bg-black text-black dark:text-white flex flex-col font-sans transition-colors duration-200">
       {/* 1. Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-black border-b border-[#E2E2E2] dark:border-[#333333]">
-        <div className="max-w-2xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={onBack}
-              aria-label="Back"
-              className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[#F3F3F3] dark:hover:bg-[#1C1C1C] text-black dark:text-white transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-black dark:text-white">
-                Driver Console
-              </h1>
-              <p className="text-xs text-[#5E5E5E] dark:text-[#A6A6A6]">
-                {driverType === 'cart' ? 'Golf Cart #GC-04' : 'Shuttle Bus #102'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* Online / Offline switch */}
-            <button
-              onClick={() => setIsOnline(!isOnline)}
-              className={`uber-chip ${isOnline ? 'active' : ''}`}
-            >
-              <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-[#05A357]' : 'bg-[#E11900]'}`} />
-              <span>{isOnline ? 'Online' : 'Offline'}</span>
-            </button>
-
-            {/* Theme Toggle */}
-            <button
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-              className="w-10 h-10 rounded-full flex items-center justify-center bg-[#F3F3F3] dark:bg-[#1C1C1C] text-black dark:text-white"
-            >
-              {mode === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-            </button>
-          </div>
-        </div>
-      </header>
+      {/* Top Persistent AppShell Header */}
+      <AppShellHeader
+        title="Driver Console"
+        subtitle={driverType === 'cart' ? 'Golf Cart #GC-04 · Campus Fast-Track' : 'Shuttle Bus #102 · Campus Circuit'}
+        onBack={onBack}
+        onHome={onHome}
+        onExit={onExit || onHome || onBack}
+        featureName="Driver Console"
+        onOpenMenu={onOpenMenu}
+        badge={
+          <button
+            onClick={() => setIsOnline(!isOnline)}
+            className={`uber-chip ${isOnline ? 'active' : ''}`}
+          >
+            <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-[#05A357]' : 'bg-[#E11900]'}`} />
+            <span>{isOnline ? 'Online' : 'Offline'}</span>
+          </button>
+        }
+      />
 
       {/* 2. Main Content Area */}
       <main className="max-w-2xl mx-auto w-full px-4 sm:px-6 py-6 flex-1 space-y-6">

@@ -7,7 +7,7 @@ import logging
 from app.config import settings
 from app.database import Base, engine, SessionLocal
 from app.seed_data import seed_database
-from app.services.cart_dispatcher import check_and_expire_no_shows
+from app.services.cart_dispatcher import run_booking_expiry_and_cleanup
 from app.routers import (
     auth_router,
     transport_router,
@@ -23,20 +23,20 @@ from app.routers import (
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("campusride")
 
-# Background task for checking 5-minute no-shows
-async def no_show_sentinel():
+# Background task for server-side booking expiry and lifecycle sentinel (runs every minute)
+async def booking_lifecycle_sentinel():
     while True:
         try:
-            await asyncio.sleep(30)  # Check every 30 seconds
+            await asyncio.sleep(60)  # Check every 60 seconds
             db = SessionLocal()
             try:
-                await check_and_expire_no_shows(db)
+                await run_booking_expiry_and_cleanup(db)
             finally:
                 db.close()
         except asyncio.CancelledError:
             break
         except Exception as e:
-            logger.error(f"Error in no-show sentinel: {e}")
+            logger.error(f"Error in booking lifecycle sentinel: {e}")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -45,9 +45,18 @@ async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
     seed_database()
     
-    # Launch background no-show checker
-    sentinel_task = asyncio.create_task(no_show_sentinel())
-    logger.info("CampusRide API initialized successfully.")
+    # Run immediate startup expiry and cleanup check
+    startup_db = SessionLocal()
+    try:
+        await run_booking_expiry_and_cleanup(startup_db)
+    except Exception as e:
+        logger.warning(f"Startup booking cleanup check error: {e}")
+    finally:
+        startup_db.close()
+    
+    # Launch background booking lifecycle checker
+    sentinel_task = asyncio.create_task(booking_lifecycle_sentinel())
+    logger.info("CampusRide API initialized successfully with active booking lifecycle sentinel.")
     
     yield
     
@@ -104,6 +113,23 @@ def root():
 @app.get("/health")
 def health_check():
     return {"status": "healthy"}
+
+from fastapi import Depends
+from sqlalchemy.orm import Session
+from typing import Optional
+from app.models.user import User
+from app.auth import get_current_user
+from app.database import get_db
+from app.schemas.last_mile import BookingResponse
+
+@app.get("/api/bookings/active", response_model=Optional[BookingResponse], tags=["Direct Root Active Booking"])
+@app.get("/api/v1/bookings/active", response_model=Optional[BookingResponse], tags=["Direct Root Active Booking"])
+def get_root_active_booking(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    from app.routers.last_mile import get_student_active_booking
+    return get_student_active_booking(current_user=current_user, db=db)
 
 if __name__ == "__main__":
     import uvicorn

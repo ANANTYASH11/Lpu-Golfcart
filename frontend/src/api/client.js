@@ -103,7 +103,8 @@ export const api = {
     body: JSON.stringify(params)
   }),
   getBooking: (id) => request(`/lastmile/bookings/${id}`),
-  getActiveStudentBooking: () => request('/lastmile/bookings/student/active'),
+  getActiveBooking: () => request('/bookings/active'),
+  getActiveStudentBooking: () => request('/bookings/active'),
   getAssignedDriverBooking: () => request('/lastmile/bookings/driver/assigned'),
   updateBookingStatus: (id, action, reason) => request(`/lastmile/bookings/${id}/status`, {
     method: 'PATCH',
@@ -141,6 +142,11 @@ export const api = {
   payWithWallet: (bookingId) => request('/payments/wallet/pay', {
     method: 'POST',
     body: JSON.stringify({ booking_id: bookingId })
+  }),
+  getPaymentConfig: () => request('/payments/config'),
+  testCheckout: (orderId, bookingId, upiId = 'success@razorpay') => request('/payments/test-checkout', {
+    method: 'POST',
+    body: JSON.stringify({ order_id: orderId, booking_id: bookingId, upi_id: upiId })
   }),
   getPaymentReceipt: (bookingId) => request(`/payments/receipt/${bookingId}`),
   getAdminCollections: () => request('/payments/admin/collections'),

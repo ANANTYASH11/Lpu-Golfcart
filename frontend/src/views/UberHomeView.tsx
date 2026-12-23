@@ -23,6 +23,7 @@ interface UberHomeViewProps {
   onBookRide: () => void;
   onExploreFeatures: () => void;
   onOpenProfile?: () => void;
+  onOpenMenu?: () => void;
   onNavigate?: (view: string) => void;
 }
 
@@ -30,6 +31,7 @@ export default function UberHomeView({
   onBookRide,
   onExploreFeatures,
   onOpenProfile,
+  onOpenMenu,
   onNavigate,
 }: UberHomeViewProps) {
   const { mode, toggleTheme } = useTheme();
@@ -755,9 +757,10 @@ export default function UberHomeView({
 
           {/* Menu Button */}
           <button
-            onClick={() => setMenuOpen(true)}
+            id="app-menu-button"
+            onClick={onOpenMenu || (() => setMenuOpen(true))}
             aria-label="Open Navigation Menu"
-            className="h-10 px-4 rounded-full flex items-center gap-2 bg-black text-white dark:bg-white dark:text-black font-semibold text-xs tracking-tight hover:opacity-90 transition-opacity"
+            className="h-10 px-4 rounded-full flex items-center gap-2 bg-black text-white dark:bg-white dark:text-black font-semibold text-xs tracking-tight hover:opacity-90 transition-opacity shadow-sm"
           >
             <Menu className="w-4 h-4" />
             <span>Menu</span>

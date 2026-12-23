@@ -5,8 +5,9 @@ import math
 import logging
 
 from app.config import settings
-from app.models.last_mile import GolfCart, BookingRequest
+from app.models.last_mile import GolfCart, BookingRequest, BookingAuditLog
 from app.models.transport import Stop
+from app.services.payment_service import process_refund
 from app.events import (
     event_bus,
     EVENT_GOLF_CART_REQUESTED,
@@ -193,9 +194,25 @@ async def check_and_expire_no_shows(db: Session):
             deadline = deadline.replace(tzinfo=timezone.utc)
             
         if now >= deadline:
+            prev_status = b.status
             b.status = "NO_SHOW"
             assigned_cart = b.assigned_cart
+            cart_id = b.assigned_cart_id
             b.assigned_cart_id = None
+            if hasattr(b, 'updated_at'):
+                b.updated_at = now
+            
+            # Audit log
+            audit = BookingAuditLog(
+                booking_id=b.id,
+                previous_status=prev_status,
+                new_status="NO_SHOW",
+                action="NO_SHOW_EXPIRED",
+                reason="Passenger did not board within 5 minutes of cart arrival",
+                assigned_cart_id=cart_id,
+                timestamp=now
+            )
+            db.add(audit)
             db.commit()
             
             await event_bus.publish(EVENT_GOLF_CART_NO_SHOW, {
@@ -206,5 +223,166 @@ async def check_and_expire_no_shows(db: Session):
             
             if assigned_cart:
                 assigned_cart.status = "IDLE"
+                assigned_cart.last_location_update_at = now
                 db.commit()
                 await reassign_cart_if_queue_pending(db, assigned_cart)
+
+async def run_booking_expiry_and_cleanup(db: Session):
+    """
+    Server-side automated expiry and lifecycle job (runs every minute):
+    1. REQUESTED with no driver after 5 minutes -> EXPIRED.
+    2. ACCEPTED or ARRIVING with no driver movement for 10 minutes -> CANCELLED (reason: stale).
+    3. PICKED_UP past expected trip time plus 30 minutes -> COMPLETED (reason: auto-closed).
+    Releases assigned vehicle each time and writes an audit log entry.
+    """
+    now = datetime.now(timezone.utc)
+
+    # 1. REQUESTED with no driver after 5 minutes becomes EXPIRED
+    cutoff_requested = now - timedelta(minutes=5)
+    stale_requested = db.query(BookingRequest).filter(
+        BookingRequest.status == "REQUESTED",
+        BookingRequest.assigned_cart_id.is_(None)
+    ).all()
+
+    for b in stale_requested:
+        req_time = b.requested_at
+        if req_time.tzinfo is None:
+            req_time = req_time.replace(tzinfo=timezone.utc)
+        if req_time <= cutoff_requested:
+            prev_status = b.status
+            b.status = "EXPIRED"
+            b.cancellation_reason = "Expired: No driver assigned within 5 minutes"
+            if hasattr(b, 'updated_at'):
+                b.updated_at = now
+            
+            audit = BookingAuditLog(
+                booking_id=b.id,
+                previous_status=prev_status,
+                new_status="EXPIRED",
+                action="EXPIRED_NO_DRIVER",
+                reason=b.cancellation_reason,
+                assigned_cart_id=None,
+                timestamp=now
+            )
+            db.add(audit)
+            db.commit()
+
+            await event_bus.publish(EVENT_GOLF_CART_STATUS_UPDATED, {
+                "booking_id": b.id,
+                "action": "EXPIRE",
+                "status": "EXPIRED",
+                "reason": b.cancellation_reason
+            })
+            logger.info(f"[EXPIRY-JOB] Booking #{b.id} marked EXPIRED (no driver after 5 mins)")
+
+    # 2. ACCEPTED or ARRIVING with no driver movement for 10 minutes becomes CANCELLED (reason: stale)
+    cutoff_movement = now - timedelta(minutes=10)
+    stale_accepted_or_arriving = db.query(BookingRequest).filter(
+        BookingRequest.status.in_(["ACCEPTED", "ARRIVING"])
+    ).all()
+
+    for b in stale_accepted_or_arriving:
+        cart = b.assigned_cart
+        last_movement = None
+        if cart and cart.last_location_update_at:
+            last_movement = cart.last_location_update_at
+        elif b.requested_at:
+            last_movement = b.requested_at
+            
+        if last_movement:
+            if last_movement.tzinfo is None:
+                last_movement = last_movement.replace(tzinfo=timezone.utc)
+            if last_movement <= cutoff_movement:
+                prev_status = b.status
+                b.status = "CANCELLED"
+                b.cancellation_reason = "Cancelled: stale - no driver movement for 10 minutes"
+                if hasattr(b, 'updated_at'):
+                    b.updated_at = now
+
+                # Refund if paid
+                try:
+                    process_refund(db, b.id, b.cancellation_reason)
+                except Exception as e:
+                    logger.warning(f"Refund processing error for stale booking #{b.id}: {e}")
+
+                # Release assigned cart
+                cart_id = b.assigned_cart_id
+                b.assigned_cart_id = None
+                if cart:
+                    cart.status = "IDLE"
+                    cart.last_location_update_at = now
+                    db.commit()
+                    await reassign_cart_if_queue_pending(db, cart)
+
+                audit = BookingAuditLog(
+                    booking_id=b.id,
+                    previous_status=prev_status,
+                    new_status="CANCELLED",
+                    action="CANCELLED_STALE",
+                    reason=b.cancellation_reason,
+                    assigned_cart_id=cart_id,
+                    timestamp=now
+                )
+                db.add(audit)
+                db.commit()
+
+                await event_bus.publish(EVENT_GOLF_CART_STATUS_UPDATED, {
+                    "booking_id": b.id,
+                    "action": "CANCEL_STALE",
+                    "status": "CANCELLED",
+                    "reason": b.cancellation_reason,
+                    "assigned_cart_id": cart_id
+                })
+                logger.info(f"[EXPIRY-JOB] Booking #{b.id} marked CANCELLED (stale - no movement for 10 mins, cart #{cart_id} released)")
+
+    # 3. PICKED_UP past expected trip time plus 30 minutes becomes COMPLETED (reason: auto-closed)
+    active_in_transit = db.query(BookingRequest).filter(
+        BookingRequest.status == "PICKED_UP"
+    ).all()
+
+    for b in active_in_transit:
+        start_time = b.requested_at
+        if start_time.tzinfo is None:
+            start_time = start_time.replace(tzinfo=timezone.utc)
+        
+        # Expected travel duration plus 30 mins
+        expected_total_mins = (b.estimated_wait_mins or 10) + 30
+        if (now - start_time).total_seconds() >= expected_total_mins * 60:
+            prev_status = b.status
+            b.status = "COMPLETED"
+            b.feedback = "auto-closed by system"
+            b.cancellation_reason = "auto-closed"
+            if hasattr(b, 'updated_at'):
+                b.updated_at = now
+
+            cart = b.assigned_cart
+            cart_id = b.assigned_cart_id
+            b.assigned_cart_id = None
+            if cart:
+                cart.status = "IDLE"
+                cart.last_location_update_at = now
+                db.commit()
+                await reassign_cart_if_queue_pending(db, cart)
+
+            audit = BookingAuditLog(
+                booking_id=b.id,
+                previous_status=prev_status,
+                new_status="COMPLETED",
+                action="AUTO_COMPLETED",
+                reason="auto-closed: trip exceeded expected duration plus 30 minutes",
+                assigned_cart_id=cart_id,
+                timestamp=now
+            )
+            db.add(audit)
+            db.commit()
+
+            await event_bus.publish(EVENT_GOLF_CART_STATUS_UPDATED, {
+                "booking_id": b.id,
+                "action": "COMPLETE_AUTO",
+                "status": "COMPLETED",
+                "assigned_cart_id": cart_id
+            })
+            logger.info(f"[EXPIRY-JOB] Booking #{b.id} marked COMPLETED (auto-closed, cart #{cart_id} released)")
+
+    # Also check no-show deadlines (> 5 mins in ARRIVING)
+    await check_and_expire_no_shows(db)

@@ -64,3 +64,17 @@ class PaymentReceiptResponse(BaseModel):
     pickup_stop: Optional[str] = None
     drop_stop: Optional[str] = None
     vehicle_type: Optional[str] = None
+
+class TestCheckoutRequest(BaseModel):
+    order_id: str
+    booking_id: Optional[int] = None
+    upi_id: str = "success@razorpay"
+
+class PaymentGatewayConfigResponse(BaseModel):
+    configured: bool
+    mode: str
+    key_id: Optional[str] = None
+    key_id_status: str
+    key_secret_status: str
+    is_test_key: bool
+

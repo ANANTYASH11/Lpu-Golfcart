@@ -20,8 +20,13 @@ import {
   X
 } from 'lucide-react';
 
+import AppShellHeader from '../components/AppShellHeader';
+
 interface CampusMapViewProps {
   onBack: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
   onBookRide: (defaults?: { pickup?: string; drop?: string }) => void;
 }
 
@@ -38,7 +43,7 @@ const CAMPUS_POIS = [
   { id: 10, name: 'University Health Centre Hospital', code: 'HC', type: 'Medical', desc: '24x7 Emergency, OPD & Pharmacy' },
 ];
 
-export default function CampusMapView({ onBack, onBookRide }: CampusMapViewProps) {
+export default function CampusMapView({ onBack, onHome, onExit, onOpenMenu, onBookRide }: CampusMapViewProps) {
   const { mode, toggleTheme } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPoi, setSelectedPoi] = useState<typeof CAMPUS_POIS[0] | null>(null);
@@ -75,38 +80,41 @@ export default function CampusMapView({ onBack, onBookRide }: CampusMapViewProps
 
   return (
     <div className="relative w-full h-screen overflow-hidden bg-white dark:bg-[#000000] text-black dark:text-white flex flex-col font-sans">
-      {/* ---------------- TOP FLOATING GLASS HEADER ---------------- */}
-      <div className="absolute top-4 left-4 right-4 z-30 pointer-events-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        {/* Left: Back & Title Bar */}
-        <div className="flex items-center gap-3 bg-white/90 dark:bg-black/90 backdrop-blur-md px-4 py-2.5 rounded-2xl border border-black/10 dark:border-white/10 shadow-xl">
+      {/* Top Persistent AppShell Header */}
+      <AppShellHeader
+        title="LPU Campus Map"
+        featureName="Campus Map"
+        subtitle="3D Vector Buildings · Live GPS Shuttles & Carts"
+        onBack={onBack}
+        onHome={onHome}
+        onExit={onExit}
+        onOpenMenu={onOpenMenu}
+        badge={
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#05A357]/15 text-[#05A357] border border-[#05A357]/30 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#05A357] animate-pulse" />
+            24 Active Fleet
+          </span>
+        }
+        rightAction={
           <button
-            onClick={onBack}
-            className="w-9 h-9 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
-            aria-label="Back"
+            onClick={handleLocateMe}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F3F3F3] dark:bg-[#1C1C1C] text-xs font-semibold hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-all"
+            title="Locate my position on campus"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <Navigation className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">My Location</span>
           </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-base tracking-tight">LPU Campus Map</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#05A357]/15 text-[#05A357] border border-[#05A357]/30 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#05A357] animate-pulse" />
-                24 Active Fleet
-              </span>
-            </div>
-            <p className="text-[11px] text-[#5E5E5E] dark:text-[#A6A6A6]">
-              3D Vector Buildings &bull; Live GPS Shuttles &amp; Carts
-            </p>
-          </div>
-        </div>
+        }
+      />
 
-        {/* Center: Interactive POI Search */}
-        <div className="relative flex-1 max-w-md">
+      {/* Floating POI Search Bar on Map */}
+      <div className="absolute top-20 left-4 right-4 sm:left-auto sm:right-6 sm:w-80 z-20 pointer-events-auto">
+        <div className="relative">
           <div className="relative flex items-center">
             <Search className="w-4 h-4 absolute left-3.5 text-[#5E5E5E] dark:text-[#A6A6A6]" />
             <input
               type="text"
-              placeholder="Search building, block or stop (e.g. Block 32)..."
+              placeholder="Search campus stop or block..."
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -172,25 +180,6 @@ export default function CampusMapView({ onBack, onBookRide }: CampusMapViewProps
             )}
           </AnimatePresence>
         </div>
-
-        {/* Right: GPS Locate & Theme */}
-        <div className="flex items-center gap-2 self-end sm:self-auto bg-white/90 dark:bg-black/90 backdrop-blur-md px-3 py-2 rounded-2xl border border-black/10 dark:border-white/10 shadow-xl">
-          <button
-            onClick={handleLocateMe}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F3F3F3] dark:bg-[#1C1C1C] text-xs font-semibold hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black transition-all"
-            title="Locate my position on campus"
-          >
-            <Navigation className="w-3.5 h-3.5" />
-            <span>My Location</span>
-          </button>
-          <button
-            onClick={toggleTheme}
-            className="w-8 h-8 rounded-xl bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center text-black dark:text-white hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] transition-colors"
-            aria-label="Toggle Theme"
-          >
-            {mode === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-        </div>
       </div>
 
       {/* Locate Notification Banner */}
@@ -229,15 +218,18 @@ export default function CampusMapView({ onBack, onBookRide }: CampusMapViewProps
             exit={{ opacity: 0, y: 40 }}
             className="absolute bottom-6 left-4 right-4 max-w-xl mx-auto z-30 bg-white/95 dark:bg-black/95 backdrop-blur-xl border border-black/10 dark:border-white/15 p-5 rounded-3xl shadow-2xl text-black dark:text-white"
           >
-            {/* Close Button */}
+            {/* Standardized Card EXIT Button */}
             <button
+              id="card-exit-button"
               onClick={() => {
                 setSelectedPoi(null);
                 setSelectedVehicle(null);
               }}
-              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center text-[#5E5E5E] dark:text-[#A6A6A6] hover:text-black dark:hover:text-white"
+              aria-label="Exit stop details"
+              title="Exit stop details"
+              className="absolute top-4 right-4 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-[#1C1C1C] flex items-center justify-center text-black dark:text-white border border-[#E2E2E2] dark:border-gray-700 shadow-sm active:scale-95 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white shrink-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-5 h-5 stroke-[2.5]" />
             </button>
 
             {selectedPoi && (

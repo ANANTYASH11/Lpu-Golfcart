@@ -136,7 +136,7 @@ def calculate_fare(
             breakdown.append(f"Medical & Accessibility Priority Pass: -₹{priority_discount} (100% Off)")
             subtotal = 0
         else:
-            breakdown.append("Standard Student Tariff")
+            breakdown.append("Student Fare")
             
         final_fare_inr = max(0, subtotal)
         return {

@@ -8,7 +8,7 @@ logger = logging.getLogger("campusride.lastmile")
 
 from app.database import get_db
 from app.config import settings
-from app.models.last_mile import ErickshawStand, ErickshawFare, GolfCart, BookingRequest
+from app.models.last_mile import ErickshawStand, ErickshawFare, GolfCart, BookingRequest, BookingAuditLog
 from app.models.user import User
 from app.models.transport import Stop
 from app.models.shuttle_ops import Driver
@@ -16,7 +16,7 @@ from app.schemas.last_mile import (
     ErickshawStandResponse, ErickshawFareResponse, FareQuoteResponse,
     GolfCartResponse, BookingCreateRequest, BookingStatusUpdateRequest,
     BookingResponse, AvailableCartsResponse, DriverInfo, BookingRateRequest,
-    BookingCancelRequest
+    BookingCancelRequest, BookingAuditLogResponse
 )
 from app.auth import get_current_user, get_current_user_optional
 from app.services.cart_dispatcher import (
@@ -200,11 +200,12 @@ def get_booking_status(id: int, db: Session = Depends(get_db)):
     return enrich_booking_response(booking)
 
 @router.get("/bookings/student/active", response_model=Optional[BookingResponse])
+@router.get("/bookings/active", response_model=Optional[BookingResponse])
 def get_student_active_booking(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Returns the logged-in student's active booking if any."""
+    """Returns the logged-in student's active booking if any (single source of truth)."""
     booking = db.query(BookingRequest).filter(
         BookingRequest.student_id == current_user.id,
         BookingRequest.status.in_(["REQUESTED", "ACCEPTED", "ARRIVING", "PICKED_UP"])
@@ -212,6 +213,26 @@ def get_student_active_booking(
     if not booking:
         return None
     return enrich_booking_response(booking)
+
+@router.get("/bookings/all-active", response_model=List[BookingResponse])
+def get_all_active_bookings(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Returns all active bookings across the fleet for operations, simulator, or drivers."""
+    bookings = db.query(BookingRequest).filter(
+        BookingRequest.status.in_(["REQUESTED", "ACCEPTED", "ARRIVING", "PICKED_UP"])
+    ).order_by(BookingRequest.id.asc()).all()
+    return [enrich_booking_response(b) for b in bookings]
+
+@router.get("/bookings/{id}/audit-logs", response_model=List[BookingAuditLogResponse])
+def get_booking_audit_logs(
+    id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Fetch complete lifecycle audit log entries for a booking."""
+    return db.query(BookingAuditLog).filter(BookingAuditLog.booking_id == id).order_by(BookingAuditLog.id.asc()).all()
 
 @router.get("/bookings/driver/assigned", response_model=Optional[BookingResponse])
 def get_driver_assigned_booking(
@@ -247,13 +268,17 @@ async def cancel_booking(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Rider or driver cancels booking. Frees cart and re-enqueues waiting riders."""
+    """Rider or driver cancels booking. Frees cart, records audit log, and re-enqueues waiting riders."""
     booking = db.query(BookingRequest).filter(BookingRequest.id == id).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
         
+    prev_status = booking.status
+    now = datetime.now(timezone.utc)
     booking.status = "CANCELLED"
     booking.cancellation_reason = req.reason if req else "Cancelled by user"
+    if hasattr(booking, 'updated_at'):
+        booking.updated_at = now
 
     # Automated refund if booking was paid
     try:
@@ -262,10 +287,25 @@ async def cancel_booking(
         logger.warning(f"Refund processing error on cancel: {e}")
     
     cart = booking.assigned_cart
+    cart_id = booking.assigned_cart_id
+    booking.assigned_cart_id = None
     if cart:
         cart.status = "IDLE"
+        cart.last_location_update_at = now
         db.commit()
         await reassign_cart_if_queue_pending(db, cart)
+
+    # Write audit log
+    audit = BookingAuditLog(
+        booking_id=booking.id,
+        previous_status=prev_status,
+        new_status="CANCELLED",
+        action="USER_OR_DRIVER_CANCEL",
+        reason=booking.cancellation_reason,
+        assigned_cart_id=cart_id,
+        timestamp=now
+    )
+    db.add(audit)
     update_queue_positions_and_wait_times(db)
     db.commit()
     db.refresh(booking)
@@ -274,7 +314,8 @@ async def cancel_booking(
         "booking_id": booking.id,
         "action": "CANCEL",
         "status": "CANCELLED",
-        "assigned_cart_id": booking.assigned_cart_id
+        "reason": booking.cancellation_reason,
+        "assigned_cart_id": cart_id
     })
     return enrich_booking_response(booking)
 

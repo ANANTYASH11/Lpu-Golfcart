@@ -216,22 +216,37 @@ class CampusRideSimulator:
 
         headers = {"Authorization": f"Bearer {cart_token}"}
         try:
-            res = await self.client.get("/lastmile/bookings/driver/assigned", headers=headers)
+            # Service all active cart bookings across the fleet
+            res = await self.client.get("/lastmile/bookings/all-active", headers=headers)
             if res.status_code == 200 and res.json():
-                b = res.json()
-                b_id = b["id"]
-                current_status = b["status"]
+                bookings = res.json()
+                for b in bookings:
+                    b_id = b["id"]
+                    current_status = b["status"]
+                    cart_code = (b.get("assigned_cart") or {}).get("cart_code") or "GC-01"
 
-                if current_status == "ACCEPTED":
-                    await self.client.patch(f"/lastmile/bookings/{b_id}/status", json={"action": "ARRIVING"}, headers=headers)
-                    print(f"  [CART DRIVER] Arrived at pickup for Booking #{b_id} (5-min no-show window active)")
-                elif current_status == "ARRIVING":
-                    await self.client.patch(f"/lastmile/bookings/{b_id}/status", json={"action": "PICKED_UP"}, headers=headers)
-                    print(f"  [CART DRIVER] Student boarded for Booking #{b_id} (In Transit)")
-                elif current_status == "PICKED_UP":
-                    await self.client.patch(f"/lastmile/bookings/{b_id}/status", json={"action": "COMPLETE"}, headers=headers)
-                    print(f"  [CART DRIVER] Booking #{b_id} COMPLETED at destination. Cart freed.")
-        except Exception:
+                    if current_status == "ACCEPTED":
+                        await self.client.patch(
+                            f"/lastmile/bookings/{b_id}/status",
+                            json={"action": "ARRIVING"},
+                            headers=headers
+                        )
+                        print(f"  [SIMULATOR CART {cart_code}] Arrived at pickup for Booking #{b_id} (Student boarding window)")
+                    elif current_status == "ARRIVING":
+                        await self.client.patch(
+                            f"/lastmile/bookings/{b_id}/status",
+                            json={"action": "PICKED_UP"},
+                            headers=headers
+                        )
+                        print(f"  [SIMULATOR CART {cart_code}] Passenger boarded Booking #{b_id} (En route to destination)")
+                    elif current_status == "PICKED_UP":
+                        await self.client.patch(
+                            f"/lastmile/bookings/{b_id}/status",
+                            json={"action": "COMPLETE"},
+                            headers=headers
+                        )
+                        print(f"  [SIMULATOR CART {cart_code}] Booking #{b_id} COMPLETED at destination! Rider dropped off safely, cart freed.")
+        except Exception as e:
             pass
 
 async def main():

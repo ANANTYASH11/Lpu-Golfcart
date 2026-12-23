@@ -97,10 +97,24 @@ class BookingResponse(BaseModel):
     rating: Optional[int] = None
     feedback: Optional[str] = None
     cancellation_reason: Optional[str] = None
+    updated_at: Optional[datetime] = None
     pickup_stop: Optional[StopResponse] = None
     drop_stop: Optional[StopResponse] = None
     assigned_cart: Optional[GolfCartResponse] = None
     assigned_driver: Optional[DriverInfo] = None
+
+    class Config:
+        from_attributes = True
+
+class BookingAuditLogResponse(BaseModel):
+    id: int
+    booking_id: int
+    previous_status: Optional[str] = None
+    new_status: str
+    action: str
+    reason: Optional[str] = None
+    assigned_cart_id: Optional[int] = None
+    timestamp: datetime
 
     class Config:
         from_attributes = True

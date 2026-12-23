@@ -29,8 +29,13 @@ import {
   Zap,
 } from 'lucide-react';
 
+import AppShellHeader from '../components/AppShellHeader';
+
 interface UberFeaturesViewProps {
   onBackToHome: () => void;
+  onHome?: () => void;
+  onExit?: () => void;
+  onOpenMenu?: () => void;
   onBookRide: () => void;
   onOpenLiveMap?: () => void;
   onNavigateTo?: (path: string) => void;
@@ -51,6 +56,9 @@ type ActiveModal =
 
 export default function UberFeaturesView({
   onBackToHome,
+  onHome,
+  onExit,
+  onOpenMenu,
   onBookRide,
   onOpenLiveMap,
   onNavigateTo,
@@ -58,6 +66,23 @@ export default function UberFeaturesView({
   const { mode, tokens, toggleTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<'home' | 'services' | 'activity' | 'account'>('services');
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+
+  // Escape key to close open overlays/sheets or exit
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (activeModal) {
+          setActiveModal(null);
+        } else if (onExit) {
+          onExit();
+        } else if (onBackToHome) {
+          onBackToHome();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeModal, onExit, onBackToHome]);
 
   // Tiles definition
   const tiles = [
@@ -125,41 +150,26 @@ export default function UberFeaturesView({
 
   return (
     <div className="min-h-screen bg-white dark:bg-black text-black dark:text-white flex flex-col font-sans transition-colors duration-200 pb-20 md:pb-8">
-      {/* 1. Header */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-black border-b border-[#E2E2E2] dark:border-[#333333]">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={onBackToHome}
-              aria-label="Back to home"
-              className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[#F3F3F3] dark:hover:bg-[#1C1C1C] text-black dark:text-white transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <h1 className="text-xl font-bold tracking-tight text-black dark:text-white">
-              Services
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={toggleTheme}
-              aria-label="Toggle theme mode"
-              className="w-10 h-10 rounded-full flex items-center justify-center bg-[#F3F3F3] dark:bg-[#1C1C1C] hover:bg-[#EAEAEA] dark:hover:bg-[#2A2A2A] text-black dark:text-white transition-colors"
-            >
-              {mode === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-            </button>
-
-            <button
-              onClick={() => setActiveModal('account')}
-              aria-label="Account details"
-              className="w-10 h-10 rounded-full bg-[#000000] dark:bg-[#FFFFFF] text-white dark:text-black flex items-center justify-center font-bold text-sm tracking-tight"
-            >
-              <User className="w-5 h-5 text-white dark:text-black" />
-            </button>
-          </div>
-        </div>
-      </header>
+      {/* 1. Top Persistent AppShell Header */}
+      <AppShellHeader
+        title="Campus Services & Hub"
+        subtitle="Select a transit mode to navigate Lovely Professional University"
+        onBack={onBackToHome}
+        onHome={onHome || onBackToHome}
+        onExit={onExit || onBackToHome}
+        featureName="Campus Services"
+        onOpenMenu={onOpenMenu}
+        rightAction={
+          <button
+            onClick={() => setActiveModal('account')}
+            aria-label="Account details"
+            className="w-9 h-9 rounded-full bg-black dark:bg-white text-white dark:text-black flex items-center justify-center font-bold text-sm tracking-tight shadow-sm"
+            title="Account Profile"
+          >
+            <User className="w-4 h-4" />
+          </button>
+        }
+      />
 
       {/* 2. Main Content Container */}
       <main className="max-w-4xl mx-auto w-full px-4 sm:px-6 py-6 flex-1 space-y-8">
@@ -428,11 +438,12 @@ export default function UberFeaturesView({
               </h2>
 
               <button
+                id="features-modal-exit-button"
                 onClick={() => setActiveModal(null)}
-                aria-label="Close"
-                className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-[#F3F3F3] dark:hover:bg-[#2A2A2A] transition-colors"
+                aria-label={`Exit ${activeModal || 'modal'}`}
+                className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-[#F3F3F3] dark:bg-gray-800 text-black dark:text-white flex items-center justify-center hover:bg-[#EAEAEA] dark:hover:bg-gray-700 transition-colors focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5 stroke-[2.5]" />
               </button>
             </div>
 
